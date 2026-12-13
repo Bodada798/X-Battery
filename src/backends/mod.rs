@@ -106,6 +106,7 @@ pub mod corsair_mouse;
 pub mod zowie;
 pub mod valkyrie_m3;
 pub mod issue_devices;
+pub mod ndiy_n1;
 
 pub use crate::device::{Battery, BatteryLevel, Dpi};
 use crate::{device::DeviceFamily, hid::HidInterface, win32::HidApi};
@@ -210,10 +211,11 @@ pub enum BackendId {
     AtkHfd,
     RogSpeedNova,
     HjsS1V2,
+    NdiyN1,
 }
 
-pub const ADDITIONAL_BACKENDS: [BackendId; 97] = [
-    BackendId::AtkHfd, BackendId::RogSpeedNova, BackendId::HjsS1V2,
+pub const ADDITIONAL_BACKENDS: [BackendId; 98] = [
+    BackendId::AtkHfd, BackendId::RogSpeedNova, BackendId::HjsS1V2, BackendId::NdiyN1,
     BackendId::AppleTrackpad,
     BackendId::BarracudaX,
     BackendId::Evo80, BackendId::SemicoKeyboard,
@@ -242,6 +244,7 @@ impl BackendId {
             Self::AtkHfd => "ATK A87 Pro",
             Self::RogSpeedNova => "ROG SpeedNova 8K",
             Self::HjsS1V2 => "HJS S1-V2",
+            Self::NdiyN1 => "NDIY-狂牙 N1",
             Self::RogKeyboard => "ROG OMNI keyboard",
             Self::RapooVt3Pro => "Rapoo VT3 PRO MAX",
             Self::InphicReceiver => "Inphic B5 receiver",
@@ -338,7 +341,7 @@ impl BackendId {
     }
 
     pub fn precedes_standard(self) -> bool {
-        if matches!(self, Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2) { return true; }
+        if matches!(self, Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 | Self::NdiyN1) { return true; }
         if self == Self::BarracudaX { return true; }
         if self == Self::AppleTrackpad { return true; }
         if matches!(self, Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102) { return true; }
@@ -363,7 +366,7 @@ impl BackendId {
 
     pub fn sample_lifetime(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
-            Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 => 120,
+            Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 | Self::NdiyN1 => 120,
             Self::BarracudaX => 600,
             Self::AppleTrackpad => 120,
             Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => 120,
@@ -399,6 +402,7 @@ impl BackendId {
     pub fn publish_interval_limit_ms(self) -> Option<u64> {
         match self {
             Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 => Some(60_000),
+            Self::NdiyN1 => Some(10_000),
             Self::BarracudaX => Some(60_000),
             Self::AppleTrackpad => Some(60_000),
             Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => Some(60_000),
@@ -886,6 +890,7 @@ fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
         BackendId::AtkHfd => &issue_devices::AtkHfd,
         BackendId::RogSpeedNova => &issue_devices::RogSpeedNova,
         BackendId::HjsS1V2 => &issue_devices::HjsS1V2,
+        BackendId::NdiyN1 => &ndiy_n1::NdiyN1,
     }
 }
 

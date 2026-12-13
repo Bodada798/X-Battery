@@ -2,6 +2,20 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
+<a id="ndiy-n1"></a>
+
+## NDIY-狂牙 N1（`3151:5045` 2.4G 接收器）
+
+依据用户设备报告的接收器身份及接口清单，以及官方 [QMK v4 驱动](https://qmk.top/v4/)（[入口 JS](https://qmk.top/v4/js/index.0406f2f2.js) SHA-256：`262BF00883F949215B04502EF1371CD98CF515F6575264DAD5813DA8613056D2`；[设备目录](https://qmk.top/v4/supported-devices.json) SHA-256：`20E2810B53C7F918BBD2C006F88CED4EEC1B608A01FDDD2BB324CE34961557D3`）。官方目录中的 NDIY-N1 ID 为 3565（六档固件）和 3644（八档固件），设备信息均映射到 `NDIY-N1`；2.4G 接收器 `3151:5045` 是独立的 dongle HID 接口。适配器不依据 VID/PID 或产品串单独推断连接的鼠标型号。
+
+严格匹配报告中的 `3151:5045`、产品串 `2.4G Wireless Mouse`、`MI_02 / FFFF:0002 / 0/0/65` 和单一零 ID Feature 报告。通过同一物理 HID 集合锁串行传输。每次只读轮询使用 Feature 报告 `00 F7`：Windows 收到的 65 字节回复含零 Report ID，余下 64 字节中 payload[0] 是接收器可读状态、payload[2] 是鼠标电量、payload[4] 的 0 表示鼠标在线、payload[5] 是可发送状态、payload[6] 是当前下游设备类型、payload[8] 是 RF boot 状态。只接受设备类型 2（鼠标）或 3（键盘与鼠标）、合法 0–100 电量和位字段；充电含义未在官方这一状态解析路径确认，保持未知。
+
+状态正常、鼠标在线且可发送时，先用 `00 F6 05` 选择鼠标，再发 `00 8F 00 00 00 00 00 00 70 00`（各帧补零至 65 字节，载荷 byte7 为前七字节之和低八位的反码）。等待接收器报告可读，再用 `00 FC` 取回型号回复。发送和读取前各最多检查五次状态。仅在 `8F` 回复中的小端 32 位 ID 为 3565 或 3644 后，才从下一份在线 `F7` 读取电量。拒绝升级模式、离线、回显、短帧和非法电量。
+
+接收器在场时，首次失败、忙碌或休眠可在下次刷新重试，自动重试间隔上限 10 秒。仅其他有效型号 ID 退避 300 秒。正常查询按开始时间间隔至少 60 秒，其间复用原采样时间，120 秒后过期。按接口路径和序列号隔离，拔出后清理。
+
+2026-12-13：一台 N1 通过 Windows 2.4G 接收器实测。命令行先后读到 73% 和 72%，修复后图形程序在启动当秒记录 72%，同次命令行读数一致。休眠重试、传输失败及两个型号 ID 的测试使用合成帧。未分别验收两种固件、真实零电量、充电变化、休眠唤醒及与官方驱动共存。
+
 ## 1.5.23：AirPods BLE 电量、雷柏 `24AE:1205` 与黑吉蛇 S1-V2 配置读取
 
 - **AirPods / Beats 被动 BLE 电量（#72）**：协议事实依据 [BatteryHub `28657dda1e152dc5f9390a00f3b9c127ed9c604c`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/28657dda1e152dc5f9390a00f3b9c127ed9c604c) 的 `src/drivers/airpods.rs`、`src/ble.rs`（GPL-3.0-or-later）与 AirPodsDesktop `AppleCP.h`（MIT），按本项目生命周期独立实现。仅在系统已独立确认存在在线 Apple 音频设备（`VID&0001004C` 且 `PID 0x20xx`、存在 Apple AAP 服务 `74EC2172-0BAD-4D01-8F77-997B2BE0722A` 或名称为 AirPods/Beats，且排除非音频 CoD 与非 `0x20xx` Apple 外设）时启动 Windows WinRT 被动 `BluetoothLEAdvertisementWatcher`；无在线设备或扫描失败时立即停止并清空缓存。不发包、不安装内核驱动。

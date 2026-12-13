@@ -2,6 +2,20 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+<a id="ndiy-n1"></a>
+
+## NDIY N1 (`3151:5045` 2.4 GHz receiver)
+
+Based on the user's receiver inventory and the official [QMK v4 driver](https://qmk.top/v4/) ([entry JS](https://qmk.top/v4/js/index.0406f2f2.js) SHA-256 `262BF00883F949215B04502EF1371CD98CF515F6575264DAD5813DA8613056D2`; [device catalog](https://qmk.top/v4/supported-devices.json) SHA-256 `20E2810B53C7F918BBD2C006F88CED4EEC1B608A01FDDD2BB324CE34961557D3`). The catalog lists NDIY-N1 ID 3565 (six-stage firmware) and 3644 (eight-stage firmware); both device entries resolve to NDIY-N1. The 2.4 GHz `3151:5045` receiver is a separate dongle HID interface. The adapter does not infer the connected mouse model from VID/PID or product string alone.
+
+The discovery gate requires `3151:5045`, product string `2.4G Wireless Mouse`, `MI_02 / FFFF:0002 / 0/0/65`, and a descriptor-proven sole zero-ID Feature report. A shared physical-collection lock serializes transactions. Read-only Feature `00 F7` status replies contain a zero Report ID followed by a 64-byte payload: payload[0] is receiver read readiness, payload[2] mouse battery, payload[4] uses 0 for online, payload[5] is downstream send readiness, payload[6] identifies the active downstream type, and payload[8] marks RF boot. Only type 2 (mouse) or 3 (keyboard and mouse), valid 0–100 levels and valid flag bits are accepted. This official status parser does not establish the charging meaning, so charging stays unknown.
+
+When the mouse is online and ready to send, select its route with `00 F6 05` and request identity with `00 8F 00 00 00 00 00 00 70 00`. Reports are zero-padded to 65 bytes; payload byte 7 is the ones’ complement of the low byte of the sum of the first seven payload bytes. Wait for read readiness before retrieving the reply with `00 FC`. Each readiness check is bounded to five polls. Only a little-endian 32-bit ID of 3565 or 3644 in an `8F` reply allows the next online `F7` to supply a level. Boot mode, offline states, echoes, short replies and invalid levels are rejected.
+
+With a receiver present, sleep, busy or failed reads allow a retry on the next refresh, with an automatic interval capped at 10 seconds. Only a valid different model ID triggers a 300-second delay. Successful rounds are spaced at least 60 seconds apart from their start. Intermediate updates preserve the original sample timestamp, with expiry after 120 seconds. State is isolated by path and serial and cleared on removal.
+
+2026-12-13: One N1 was tested on Windows over 2.4 GHz. CLI reads returned 73% and later 72%. After the fix the GUI recorded 72% in its startup second, matching the CLI. Sleep recovery, failed transfers and both model IDs use synthetic frames in tests. Separate hardware verification of both variants, true zero, charging changes, sleep/wake and coexistence with the vendor driver remain pending.
+
 ## 1.5.23: AirPods BLE battery, Rapoo `24AE:1205` and HJS S1-V2 config read
 
 - **AirPods / Beats passive BLE battery (#72):** Protocol facts follow [BatteryHub `28657dda1e152dc5f9390a00f3b9c127ed9c604c`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/28657dda1e152dc5f9390a00f3b9c127ed9c604c) (`src/drivers/airpods.rs`, `src/ble.rs`, GPL-3.0-or-later) and AirPodsDesktop `AppleCP.h` (MIT), independently implemented in X-Battery's lifecycle. A passive WinRT `BluetoothLEAdvertisementWatcher` starts only when an independently connected Apple audio device is present (`VID&0001004C` with `PID 0x20xx`, Apple AAP service `74EC2172-0BAD-4D01-8F77-997B2BE0722A`, or AirPods/Beats name; non-audio CoD and non-`0x20xx` Apple peripherals are excluded) and stops immediately when none remain or scan fails. Nothing is transmitted and no kernel driver is installed.

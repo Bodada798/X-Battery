@@ -363,6 +363,7 @@ pub fn collect_probe() -> Result<String, String> {
             super::backends::BackendId::AtkHfd => &super::backends::issue_devices::AtkHfd,
             super::backends::BackendId::RogSpeedNova => &super::backends::issue_devices::RogSpeedNova,
             super::backends::BackendId::HjsS1V2 => &super::backends::issue_devices::HjsS1V2,
+            super::backends::BackendId::NdiyN1 => &super::backends::ndiy_n1::NdiyN1,
         };
         let Ok(targets) = provider.discover(&api, &interfaces) else {
             let _ = writeln!(output, "{}: discovery-failed", backend.name());

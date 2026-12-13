@@ -2031,6 +2031,35 @@ use super::store_updates::StorePreparation;
     }
 
     #[test]
+    fn ndiy_n1_receiver_samples_refresh_independently_and_expire() {
+        let backend = BackendId::NdiyN1;
+        let now = std::time::Instant::now();
+        let signal = Signal::new(60);
+        assert_eq!(hid_backend_interval_ms(backend, true, &|limit| signal.work_interval_ms(limit)), 10_000);
+        assert_eq!(hid_backend_interval_ms(backend, false, &|limit| signal.work_interval_ms(limit)), 60_000);
+        let mut shared = Shared::new(Settings::default());
+        let mut sample = snapshot(backend, "ndiy-n1", 63);
+        sample.target.name = "NDIY-狂牙 N1".into();
+        sample.target.family = DeviceFamily::Mouse;
+        sample.target.verified_identity = true;
+        sample.battery = Some(Battery { percent: Some(63), estimated_percent: None,
+            charging: None, voltage_mv: None, approximate: false, level: None });
+        sample.battery_at = Some(now);
+        merge_additional_at(&mut shared, backend, vec![sample.clone()].into(), now);
+        assert_eq!(shared.readings[0].battery_text(true), "63%");
+        assert_eq!(shared.readings[0].family, DeviceFamily::Mouse);
+        assert_eq!(shared.devices["ndiy-n1"].basic_status.as_ref().unwrap().measured_at, Some(now));
+
+        let later = now + Duration::from_secs(30);
+        sample.battery_at = Some(later);
+        sample.battery.as_mut().unwrap().percent = Some(48);
+        merge_additional_at(&mut shared, backend, vec![sample].into(), later);
+        assert_eq!(shared.readings[0].battery_text(true), "48%");
+        shared.expire_readings_at(later + backend.sample_lifetime());
+        assert_eq!(shared.readings[0].battery_text(true), "—");
+    }
+
+    #[test]
     fn gamepad_estimates_refresh_independently_expire_and_recover_in_device_readings() {
         let backend = BackendId::DualSense;
         let now = std::time::Instant::now();

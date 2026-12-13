@@ -2,6 +2,14 @@
 
 [简体中文](COMPATIBILITY.md)
 
+## NDIY N1
+
+| Connection | Supported features | Validation |
+| --- | --- | --- |
+| 2.4 GHz receiver `3151:5045` | Mouse battery; charging unknown | Battery readings confirmed on one N1. Both catalog IDs have synthetic coverage, not separate hardware validation. |
+
+If the mouse is asleep at startup, move it and refresh or wait about 10 seconds for an automatic retry. After a successful read the level updates about once a minute. The receiver must identify the paired mouse as an N1. Wired mode, Bluetooth and settings writes are not included. See [protocol research](PROTOCOLS.en.md#ndiy-n1).
+
 ## 1.5.23: issue and PR updates
 
 - **PR #73 (ATK F1 ULTRA MAX 2.0):** Adds CID/MID `1/12` name and merges wired (`373B:11ED`) and 8K Nano receiver (`373B:11FE`) endpoints into one card with history migration when unambiguous and serials match. Verified on hardware by the contributor.
