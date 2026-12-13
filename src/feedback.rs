@@ -386,7 +386,7 @@ fn append_probe_result(output: &mut String, target: &super::backends::Target,
     reading: Option<&super::backends::Snapshot>) {
     let source = match &target.endpoint {
         super::backends::Endpoint::Hid(i) => format!("{:04X}:{:04X}", i.vendor_id, i.product_id),
-        super::backends::Endpoint::XInput(slot) => format!("slot={}", slot + 1),
+        super::backends::Endpoint::XInput { slot, .. } => format!("slot={}", slot + 1),
     };
     let _ = writeln!(output, "{} {} result={}", target.backend.name(), source,
         match reading {

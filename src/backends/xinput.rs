@@ -2,18 +2,31 @@
 use super::*;
 use crate::win32::{FreeLibrary, GetProcAddress, Handle};
 use std::{collections::BTreeSet, fmt::Write, sync::{Mutex, OnceLock}, time::Instant};
-use winapi::um::xinput::{XINPUT_BATTERY_INFORMATION, XINPUT_STATE};
+use winapi::um::xinput::{XINPUT_BATTERY_INFORMATION, XINPUT_CAPABILITIES, XINPUT_STATE};
 
 const NOT_CONNECTED: u32 = 1167;
 type GetState = unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32;
 type GetBattery = unsafe extern "system" fn(u32, u8, *mut XINPUT_BATTERY_INFORMATION) -> u32;
+
+// Optional XInput 1.4 extension (ordinal 108). These are model identifiers,
+// never instance identifiers. Do not retain the rest of the capabilities.
+#[repr(C)]
+struct CapabilitiesEx {
+    capabilities: XINPUT_CAPABILITIES,
+    vendor: u16,
+    product: u16,
+    version: u16,
+    reserved: u16,
+    reserved2: u32,
+}
+type GetCapabilitiesEx = unsafe extern "system" fn(u32, u32, u32, *mut CapabilitiesEx) -> u32;
 
 #[link(name = "kernel32")]
 extern "system" {
     fn LoadLibraryExW(name: *const u16, file: Handle, flags: u32) -> Handle;
 }
 
-struct Api { state: GetState, battery: GetBattery }
+struct Api { state: GetState, battery: GetBattery, capabilities: Option<GetCapabilitiesEx> }
 
 impl Api {
     fn load() -> Result<&'static Self, String> {
@@ -30,10 +43,19 @@ impl Api {
                 FreeLibrary(module);
                 return Err("XInput battery API is unavailable".into());
             }
+            let caps = GetProcAddress(module, 108usize as *const u8);
             // The cached pointers retain their module for the process lifetime.
             Ok(Api { state: core::mem::transmute::<*mut core::ffi::c_void, GetState>(state),
+                capabilities: (!caps.is_null()).then(|| core::mem::transmute::<*mut core::ffi::c_void, GetCapabilitiesEx>(caps)),
                 battery: core::mem::transmute::<*mut core::ffi::c_void, GetBattery>(battery) })
         }).as_ref().map_err(Clone::clone)
+    }
+
+    fn usb_id(&self, slot: u8) -> Option<(u16, u16)> {
+        let capabilities = self.capabilities?;
+        let mut caps: CapabilitiesEx = unsafe { core::mem::zeroed() };
+        let result = unsafe { capabilities(1, u32::from(slot), 0, &mut caps) };
+        (result == 0 && caps.vendor != 0 && caps.product != 0).then_some((caps.vendor, caps.product))
     }
 
     fn sample(&self, slot: u8, report: &mut String) -> Sample {
@@ -89,7 +111,7 @@ pub(crate) fn target(slot: u8) -> Target {
     Target { key: crate::device::stable_key(&format!("xinput-slot:{slot}")),
         name: format!("XInput {} {}", if crate::i18n::english() { "Controller" } else { "手柄" }, slot + 1),
         family: DeviceFamily::Gamepad,
-        backend: BackendId::XInput, endpoint: Endpoint::XInput(slot), address: slot,
+        backend: BackendId::XInput, endpoint: Endpoint::XInput { slot, usb_id: None }, address: slot,
         verified_identity: false, battery_source: BatterySource::Device }
 }
 
@@ -119,7 +141,12 @@ pub fn poll() -> Result<Poll, String> {
     })?;
     let mut report = format!("XInput battery diagnostics\ncollected_at_unix_ms={} (UTC); slots_are_not_hid_identities=true\n",
         crate::diagnostics::unix_millis());
-    let poll = collect(|slot| api.sample(slot, &mut report), Instant::now());
+    let mut poll = collect(|slot| api.sample(slot, &mut report), Instant::now());
+    for snapshot in &mut poll.snapshots {
+        if let Endpoint::XInput { slot, usb_id } = &mut snapshot.target.endpoint {
+            *usb_id = api.usb_id(*slot);
+        }
+    }
     *report_cache().lock().unwrap_or_else(|p| p.into_inner()) = report;
     Ok(poll)
 }

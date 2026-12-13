@@ -1195,11 +1195,14 @@ impl Shared {
 
     fn rebuild_readings(&mut self) {
         let now = std::time::Instant::now();
+        let redundant_slot = crate::backends::flydigi::redundant_slot(
+            self.devices.values().filter_map(|device| device.basic.as_ref()), now);
         for device in self.devices.values() {
             record_reading_diagnostic(crate::diagnostics::readings::Surface::Published,
-                &device.reading, Some(device), &self.cfg, true, now);
+                &device.reading, Some(device), &self.cfg, redundant_slot != Some(device.reading.key.as_str()), now);
         }
-        self.readings = self.devices.values().map(|device| device.reading.clone()).collect();
+        self.readings = self.devices.values().filter(|device| redundant_slot != Some(device.reading.key.as_str()))
+            .map(|device| device.reading.clone()).collect();
         self.readings.extend(device_workers::pending_readings(self));
         self.readings.extend(rog_refresh::pending_readings(self));
         self.sort_readings();

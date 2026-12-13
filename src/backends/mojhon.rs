@@ -741,7 +741,7 @@ mod tests {
             |target: &mut Target| target.backend = BackendId::XInput,
             |target: &mut Target| target.address = 1,
             |target: &mut Target| target.key = "other".into(),
-            |target: &mut Target| target.endpoint = Endpoint::XInput(0),
+            |target: &mut Target| target.endpoint = Endpoint::XInput { slot: 0, usb_id: None },
         ] {
             let mut original = target(&interface);
             change(&mut original);

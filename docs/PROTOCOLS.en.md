@@ -2,6 +2,12 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## Flydigi Vader 5 Pro
+
+Sources: [Flydigi Space Station](https://space_station.flydigi.com/) `index-CxBzM9Iw.js` (SHA-256 `14addd46cd44c393cb0ed18dd49fb57835a9c919ebaf6fd5cafc44aea3d3c627`), GPA6 core (SHA-256 `b0f085958776b470ef2db611fe5cfb570f1da6171ee519c42f5fcb9ad4774cae`) and hardware on 2026-12-13. Require `37D7:2401 / Flydigi Vader 5 Pro / MI_02 / FFA0:0001 / 33/33/0` with one unnumbered byte array each way. Send only GET_INFO `00 5A A5 01 02 03`, padded to 33 bytes. Require a 33-byte Windows reply starting `00 5A A5 01 01 00 82 01`, with byte32 equal to the low byte of the sum of bytes 3–31. Byte12 high nibble 0/1 indicates not charging/charging, low nibble 0–10 gives approximate tenths. Observed `0A`; synthetic tests omit the address and recalculate the checksum. Charging transitions, sleep and other modes remain unverified.
+
+The optional system XInput 1.4 `XInputGetCapabilitiesEx` (ordinal 108) supplies only the current slot's VID/PID, observed as `37D7:2401`. Suppress the empty row only for one such connected slot and one matching connected HID with a verified unexpired reading. Missing extension, ambiguity or expired measurements retain the generic display. No slot-order inference, settings migration or history merge. Diagnostics list both sources.
+
 ## MCHOSE A7 Pro
 
 [M HUB](https://www.mchose.com.cn/assets/main-BJ5gWLeC.js) (SHA-256 `3338ecadb4c8b976876b224df313b3209dafcb0d42c99f7a6c1e7ce2d3fbbbc3`) lists mouse PID 16 and receivers 4129/4128. The new path is restricted to `5253:1021 / MCHOSE A7 Pro / MI_02 Col02 / FF01:0001 / 65/65/65` with 21-byte Feature 11. It excludes FF0B firmware and uses the inverted `readCommandEntrance` format. Verify link `03` before and after two matching `06` replies, each independently requested with a 120 ms wait. Require downstream `5253:0010`; no settings queries or writes.
@@ -454,7 +460,7 @@ The adapter loads XInput 1.4 only from System32 on supported Windows 10/11 insta
 
 Endpoints now distinguish HID interfaces from XInput slots, preserving existing HID keys and protocol logic. XInput presence comes from API results rather than HID enumeration. Explicit no-battery evidence clears prior charge for wired and unknown types; a transient failure does not renew sample age. Display representatives 0/20/50/100 always carry ≈ and never enter exact-percentage notifications.
 
-XInput exposes neither model names nor persistent physical IDs. The adapter does not guess a slot's VID/PID or associate virtual controllers with HID devices. Preferences follow system slots; quick replacement and cross-protocol duplicate limitations are documented. Battery behavior has not undergone this project's hardware acceptance.
+The XInput battery API exposes no persistent physical ID. Only [Vader 5 Pro](#flydigi-vader-5-pro) uses the optional model identifier extension for filtering empty rows. Preferences follow system slots; quick replacement and cross-protocol duplicate limitations are documented. Battery behavior has not undergone this project's hardware acceptance.
 
 ## Sony INZONE battery
 

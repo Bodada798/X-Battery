@@ -287,7 +287,7 @@ impl BackendId {
             Self::Dareu => "DAREU Jm",
             Self::DareuEm901 => "DAREU EM901 / CM610 Pro",
             Self::EightBitDo => "8BitDo Pro 3",
-            Self::Flydigi => "Flydigi APEX5",
+            Self::Flydigi => "Flydigi APEX5 / Vader 5 Pro",
             Self::GameSir => "GameSir controller",
             Self::GearHub => "GearHub Feature mouse",
             Self::G3m => "HECATE G3M PRO",
@@ -435,7 +435,7 @@ impl BackendId {
 #[derive(Clone, Debug)]
 pub enum Endpoint {
     Hid(HidInterface),
-    XInput(u8),
+    XInput { slot: u8, usb_id: Option<(u16, u16)> },
 }
 
 #[derive(Clone, Debug)]
@@ -474,7 +474,7 @@ impl Target {
     pub fn hid(&self) -> Result<&HidInterface, String> {
         match &self.endpoint {
             Endpoint::Hid(interface) => Ok(interface),
-            Endpoint::XInput(_) => Err("此设备没有 HID 控制接口".into()),
+            Endpoint::XInput { .. } => Err("此设备没有 HID 控制接口".into()),
         }
     }
 
@@ -482,14 +482,14 @@ impl Target {
     pub fn hid_mut(&mut self) -> &mut HidInterface {
         match &mut self.endpoint {
             Endpoint::Hid(interface) => interface,
-            Endpoint::XInput(_) => panic!("expected HID test target"),
+            Endpoint::XInput { .. } => panic!("expected HID test target"),
         }
     }
 
     pub fn channel_key(&self) -> String {
         match &self.endpoint {
             Endpoint::Hid(interface) => interface.path.clone(),
-            Endpoint::XInput(slot) => format!("xinput:{slot}"),
+            Endpoint::XInput { slot, .. } => format!("xinput:{slot}"),
         }
     }
 
@@ -511,7 +511,7 @@ impl Target {
             (Endpoint::Hid(a), Endpoint::Hid(b)) if self.backend == BackendId::Razer =>
                 razer::collection_group(a) == razer::collection_group(b),
             (Endpoint::Hid(a), Endpoint::Hid(b)) => a.path.eq_ignore_ascii_case(&b.path),
-            (Endpoint::XInput(a), Endpoint::XInput(b)) => a == b,
+            (Endpoint::XInput { slot: a, .. }, Endpoint::XInput { slot: b, .. }) => a == b,
             _ => false,
         }
     }
@@ -529,6 +529,7 @@ impl Target {
         // Backend display names may expand; existing device preferences keep their key.
         let key_prefix = match backend {
             BackendId::VgnDragonfly3 => "VGN Dragonfly3 SE",
+            BackendId::Flydigi => "Flydigi APEX5",
             BackendId::Nova => "Arctis Nova",
             BackendId::HyperX => "HyperX Alpha 2",
             BackendId::EndgameWe => "Read-only protocol table",
@@ -696,6 +697,9 @@ fn merge_additional_results(
     }
     if successful_backends == 0 && !failures.is_empty() {
         return Err(failures.join("; "));
+    }
+    if let Some(key) = flydigi::redundant_slot(&snapshots, std::time::Instant::now()).map(str::to_owned) {
+        snapshots.retain(|s| s.target.key != key);
     }
     Ok(snapshots)
 }
@@ -1224,6 +1228,7 @@ mod tests {
         for (backend, prefix) in [
             (BackendId::Nova, "Arctis Nova"),
             (BackendId::VgnDragonfly3, "VGN Dragonfly3 SE"),
+            (BackendId::Flydigi, "Flydigi APEX5"),
             (BackendId::HyperX, "HyperX Alpha 2"),
         ] {
             let mut target = reading(backend).target;

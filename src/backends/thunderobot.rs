@@ -327,7 +327,7 @@ mod tests {
         assert!(read_with(&wrong, |_| panic!("descriptor reached"),
             |_, _, _, _| panic!("transport reached")).is_err());
         wrong.address = 0;
-        wrong.endpoint = Endpoint::XInput(0);
+        wrong.endpoint = Endpoint::XInput { slot: 0, usb_id: None };
         assert!(read_with(&wrong, |_| panic!("descriptor reached"),
             |_, _, _, _| panic!("transport reached")).is_err());
     }

@@ -2,6 +2,12 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
+## Flydigi Vader 5 Pro
+
+依据[飞智空间站](https://space_station.flydigi.com/) `index-CxBzM9Iw.js`（SHA-256 `14addd46cd44c393cb0ed18dd49fb57835a9c919ebaf6fd5cafc44aea3d3c627`）、GPA6 核心库（SHA-256 `b0f085958776b470ef2db611fe5cfb570f1da6171ee519c42f5fcb9ad4774cae`）及本机 2026-12-13 实测。限 `37D7:2401 / Flydigi Vader 5 Pro / MI_02 / FFA0:0001 / 33/33/0`，要求双向唯一无编号字节数组。只发 GET_INFO `00 5A A5 01 02 03` 补零至 33 字节。Windows 回复含零 ID，前缀 `00 5A A5 01 01 00 82 01`，byte32 须为 byte3 至 31 累加和的低八位。byte12 高四位 0/1 为未充电/充电，低四位 0–10 显示近似百分比。实测 `0A`；测试省略设备地址并重新生成校验和，属合成帧。充电切换、休眠和其他模式待实测。
+
+系统 XInput 1.4 可选扩展 `XInputGetCapabilitiesEx`（序号 108）只用于读取当前槽位的 VID/PID。本机实测槽位返回 `37D7:2401`。仅一个该型号的在线槽位、无电量，且仅一个同型号在线 HID 有已确认且未过期的读数时，设备列表隐藏空槽位。扩展缺失、型号不符、多个同型号或读数失效均保留通用显示。不会按槽位顺序分配电量，不迁移设置或历史。原始诊断仍分别列出两个来源。
+
 ## MCHOSE A7 Pro
 
 [M HUB 脚本](https://www.mchose.com.cn/assets/main-BJ5gWLeC.js)（SHA-256 `3338ecadb4c8b976876b224df313b3209dafcb0d42c99f7a6c1e7ce2d3fbbbc3`）的型号表列出本体 PID 16 和接收器 4129、4128。只扩展实测的 `5253:1021 / MCHOSE A7 Pro / MI_02 Col02 / FF01:0001 / 65/65/65`，Feature 11 须为 21 字节。排除 FF0B 固件集合。按 `readCommandEntrance` 取反，`03` 前后核对配对与连接，`06` 每次重发后等待 120 ms，须连续两份有效状态一致且本体为 `5253:0010`。不调用配置读取或写入。
@@ -535,7 +541,7 @@ Arctis Nova 的型号与状态偏移由 HeadsetControl 交叉核对，Windows 65
 
 设备地址现在区分 HID 接口与 XInput 槽位；现有 HID 识别键和品牌协议沿用原逻辑。XInput 的连接证据来自 API 返回值，不来自 HID 枚举。新增明确无电池标志，与暂时没读到电量分开，有线或未知电池类型清除旧采样；普通失败不会延长采样寿命。显示代表值为 0/20/50/100，始终带 ≈，不进入精确百分比通知。
 
-XInput 不提供型号或持久物理 ID，不使用 VID/PID 猜测槽位，也不推断虚拟控制器对应哪个 HID 设备。偏好按系统槽位保存，快速替换和跨协议重复项的边界已写入兼容性说明。本项目尚无对应手柄电量实测。
+XInput 电池 API 不提供持久物理 ID。仅[黑武士 5 Pro](#flydigi-vader-5-pro)使用可选扩展中明确返回的型号标识过滤重复空卡。偏好按系统槽位保存，快速替换和跨协议重复项的边界已写入兼容性说明。本项目尚无对应手柄电量实测。
 
 ## 1.4.7：Sony INZONE 电量
 
