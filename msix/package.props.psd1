@@ -6,7 +6,7 @@
     DisplayName = 'X-Battery'
     ShortName = 'X-Battery'
     Description = 'Peripheral battery monitor and mouse settings utility.'
-    Version = '1.5.25.0'
+    Version = '1.5.26.0'
     Executable = 'x-battery.exe'
     StartupExecutable = 'x-battery-startup.exe'
     StartupTaskId = 'RogBatteryAutoStart'

@@ -20,9 +20,11 @@ fn main() {
         // app.o embeds the application manifest along with icons and version
         // resources. MSVC must omit it or its stale manifest overrides the
         // separate Common-Controls-v6 manifest input above.
+        // 仅链接到主程序 x-battery，避免无窗口启动器 x-battery-startup 重复携带图标与清单资源。
+        assert!(root.join("assets/tray.ico").is_file(), "Missing assets/tray.ico");
         let icon = root.join("assets/app.o");
         assert!(icon.is_file(), "Missing assets/app.o");
-        println!("cargo:rustc-link-arg={}", icon.display());
+        println!("cargo:rustc-link-arg-bin=x-battery={}", icon.display());
     }
 
     let version = std::env::var("ROG_BUILD_VERSION")

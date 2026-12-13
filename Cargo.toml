@@ -1,6 +1,6 @@
 [package]
 name = "x-battery"
-version = "1.5.25"
+version = "1.5.26"
 edition = "2021"
 default-run = "x-battery"
 license = "GPL-3.0-only"
@@ -20,9 +20,7 @@ windows = { version = "0.61.3", features = [
 windows-collections = "0.2.0"
 windows-future = "0.2.1"
 native-windows-gui = { version = "1.0.13", default-features = false, features = [
-    "tabs", "tray-notification", "message-window", "cursor", "menu",
-    "progress-bar", "trackbar", "combobox", "animation-timer", "notice",
-    "image-decoder", "file-dialog", "frame", "textbox", "clipboard",
+    "message-window", "cursor", "menu", "notice", "file-dialog", "frame", "textbox",
 ] }
 winapi = { version = "0.3.9", features = [
     "combaseapi", "endpointvolume", "functiondiscoverykeys_devpkey",
@@ -40,6 +38,7 @@ path = "src/startup_launcher.rs"
 
 [profile.release]
 opt-level = "z"
-lto = "thin"
+lto = "fat"
+codegen-units = 1
 strip = true
 panic = "abort"

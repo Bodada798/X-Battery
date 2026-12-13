@@ -1,6 +1,6 @@
-1.5.25
+1.5.26
 
-- Added read-only battery and charging support for the MCHOSE A7 Pro 2.4G receiver (5253:1021).
-- Added read-only battery support for the PMO / WOBKEY WAVE 75 2.4G receiver (36B0:3002).
-- Added read-only battery support for the ATK Z87 2.4G receiver (373B:1012).
-- Improved HID descriptor and receiver firmware version compatibility for the MCHOSE V9 PRO headset receiver (291D:385D).
+- Added wireless battery support for XINMENG M75, Flydigi Vader 5 Pro, NDIY N1, INPHIC IN10 series, and Sony INZONE H9 (Gen 1), and improved MCHOSE A7 Pro pairing checks.
+- Improved MCHOSE V9 PRO headset battery compatibility across firmware versions.
+- In-app follow-up feedback replies now automatically attach anonymized diagnostics for all detected devices.
+- Reduced binary size with full LTO, deduplicated icon resources, and trimmed unused UI features.
