@@ -1391,6 +1391,31 @@ pub(super) fn toggle_pref(env: &UiEnv, p: Pref) {
                 let _ = env.set_cfg(|c| c.autostart_prompt_dismissed = true);
             }
         }
+        Pref::BatteryHistory => {
+            let on = !env.cfg().battery_history_enabled;
+            if env.set_cfg(|c| c.battery_history_enabled = on).is_err() {
+                return;
+            }
+            {
+                let mut s = lock_shared(env.shared);
+                if on {
+                    s.reload_history();
+                } else {
+                    s.pause_history();
+                }
+            }
+            env.say(if on {
+                crate::ui::feedback::text(
+                    "✔ 已开启电量历史记录",
+                    "✔ Battery history recording enabled",
+                )
+            } else {
+                crate::ui::feedback::text(
+                    "✔ 已关闭电量历史记录（不再写入新采样）",
+                    "✔ Battery history recording disabled",
+                )
+            });
+        }
         Pref::FullEffect => {
             let cur = st.as_ref().map(|s| s.full_effect != 0).unwrap_or(true);
             env.submit(Cmd::FullEffect(if cur { 0 } else { 1 }));

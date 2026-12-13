@@ -456,6 +456,75 @@ use super::actions::apply_edit;
     }
 
     #[test]
+    fn battery_history_toggle_defaults_on_and_pauses_recording_when_disabled() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(Settings::default().battery_history_enabled);
+
+        let fixture = Fixture::new();
+        let save = |_: &Settings| Ok(());
+        {
+            let mut s = lock_shared(&fixture.shared);
+            let now = std::time::Instant::now();
+            s.devices.insert(
+                "dev-hist-1".into(),
+                DeviceSnapshot {
+                    reading: crate::device::DeviceReading {
+                        key: "dev-hist-1".into(),
+                        name: "Test Mouse".into(),
+                        family: crate::device::DeviceFamily::Mouse,
+                        battery: Some(crate::device::Battery {
+                            percent: Some(72),
+                            estimated_percent: None,
+                            charging: Some(false),
+                            voltage_mv: None,
+                            approximate: false,
+                            level: None,
+                        }),
+                        connected: true,
+                        quality: crate::device::ReadingQuality::Live,
+                    },
+                    state: None,
+                    ident: Default::default(),
+                    link: None,
+                    full_at: now,
+                    detail_loaded: false,
+                    basic: None,
+                    basic_status: None,
+                    battery_at: Some(now),
+                },
+            );
+            assert!(s.cfg.battery_history_enabled);
+            s.observe_history();
+            assert!(!s.history_tracker.take_pending().0.is_empty());
+        }
+
+        // 手动关闭电量历史记录后，不再产生待落盘采样点。
+        handle_act(Act::Toggle(Pref::BatteryHistory), &fixture.env(&save));
+        assert!(fixture.status().starts_with('✔'));
+        {
+            let mut s = lock_shared(&fixture.shared);
+            assert!(!s.cfg.battery_history_enabled);
+            assert!(s.histories.is_empty());
+            s.observe_history();
+            assert!(s.history_tracker.take_pending().0.is_empty());
+        }
+
+        // 重新开启后，新采集到的样本恢复正常记录。
+        handle_act(Act::Toggle(Pref::BatteryHistory), &fixture.env(&save));
+        assert!(fixture.status().starts_with('✔'));
+        std::thread::sleep(Duration::from_millis(5));
+        {
+            let mut s = lock_shared(&fixture.shared);
+            assert!(s.cfg.battery_history_enabled);
+            if let Some(dev) = s.devices.get_mut("dev-hist-1") {
+                dev.battery_at = Some(std::time::Instant::now());
+            }
+            s.observe_history();
+            assert!(!s.history_tracker.take_pending().0.is_empty());
+        }
+    }
+
+    #[test]
     fn remembering_close_mode_must_save_before_hiding_or_quitting() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         use crate::ui::widget::CloseChoice;
@@ -1052,9 +1121,16 @@ use super::store_updates::StorePreparation;
         let signal = Signal::new(60);
         let start = std::time::Instant::now();
         let mut last_run = BTreeMap::new();
+        let active = |backend| matches!(backend, BackendId::Rapoo | BackendId::DualSense);
 
         // 首次启动时全部 HID 后端都应立即执行（不含 Bluetooth / XInput）。
-        let initial = due_hid_backends(&last_run, start, true, |limit| signal.work_interval_ms(limit));
+        let initial = due_hid_backends(
+            &last_run,
+            start,
+            true,
+            active,
+            |limit| signal.work_interval_ms(limit),
+        );
         assert!(!initial.contains(&BackendId::Bluetooth));
         assert!(!initial.contains(&BackendId::XInput));
         assert!(initial.contains(&BackendId::Rapoo));
@@ -1065,24 +1141,74 @@ use super::store_updates::StorePreparation;
             last_run.insert(*backend, start);
         }
 
-        // 2 秒后只有 2s 节奏的后端（如 Rapoo / DualSense）到期，10s / 120s 后端不重复触发。
+        // 未接入设备的空转场景：2 秒和 10 秒时不应因缺席的 Rapoo/DualSense 触发全量扫描，
+        // 统一等待用户刷新周期（60 秒）或热插拔事件唤醒。
+        assert!(due_hid_backends(
+            &last_run,
+            start + Duration::from_secs(2),
+            false,
+            |_| false,
+            |limit| signal.work_interval_ms(limit),
+        )
+        .is_empty());
+        assert_eq!(
+            next_hid_wait(
+                &last_run,
+                start + Duration::from_secs(2),
+                |_| false,
+                |limit| signal.work_interval_ms(limit),
+            ),
+            Duration::from_secs(58)
+        );
+
+        // 2 秒后只有当前已接入的 2s 活跃后端（Rapoo / DualSense）到期，且不需要重跑全量 HID 枚举。
         let at_2s = start + Duration::from_secs(2);
-        let due_2s = due_hid_backends(&last_run, at_2s, false, |limit| signal.work_interval_ms(limit));
+        let due_2s = due_hid_backends(
+            &last_run,
+            at_2s,
+            false,
+            active,
+            |limit| signal.work_interval_ms(limit),
+        );
         assert!(due_2s.contains(&BackendId::Rapoo));
         assert!(due_2s.contains(&BackendId::DualSense));
+        assert!(!due_2s.contains(&BackendId::AulaG9));
         assert!(!due_2s.contains(&BackendId::Logitech));
         assert!(!due_2s.contains(&BackendId::LogitechHeadset));
+        assert!(!needs_full_hid_scan(
+            false,
+            &due_2s,
+            active,
+            Some(start),
+            at_2s,
+            Duration::from_secs(60),
+        ));
 
-        // 收到手动刷新或写入信号（force_all=true）时全部 HID 后端立刻唤醒。
-        let forced = due_hid_backends(&last_run, start + Duration::from_millis(200), true, |limit| {
-            signal.work_interval_ms(limit)
-        });
+        // 收到手动刷新或 WM_DEVICECHANGE（force_all=true）时全部 HID 后端立刻唤醒并执行全量扫描。
+        let forced = due_hid_backends(
+            &last_run,
+            start + Duration::from_millis(200),
+            true,
+            active,
+            |limit| signal.work_interval_ms(limit),
+        );
         assert_eq!(forced.len(), initial.len());
+        assert!(needs_full_hid_scan(
+            true,
+            &forced,
+            active,
+            Some(start),
+            start + Duration::from_millis(200),
+            Duration::from_secs(60),
+        ));
 
-        // 下次等待时间应精确贴合最快到期的 2 秒后端。
-        let wait = next_hid_wait(&last_run, start + Duration::from_millis(500), |limit| {
-            signal.work_interval_ms(limit)
-        });
+        // 下次等待时间在有活跃 2s 后端时精确贴合其周期。
+        let wait = next_hid_wait(
+            &last_run,
+            start + Duration::from_millis(500),
+            active,
+            |limit| signal.work_interval_ms(limit),
+        );
         assert_eq!(wait, Duration::from_millis(1500));
     }
 

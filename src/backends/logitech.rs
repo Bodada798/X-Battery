@@ -433,9 +433,10 @@ impl<C: Channel> Session<C> {
         {
             return Err("此板载配置格式尚未适配".into());
         }
-        // 已知 1–5 格式的 DPI 区域及 CRC 使用相同的 256 字节布局。
+        // 已知 1–5 格式的 DPI 区域固定位于 [3..13]，CRC-16 位于扇区末尾两字节；
+        // 不同代际鼠标扇区大小可为 256（如 G402/G305）或 512（如 G Pro Wireless/G903/GPX）。
         let size = usize::from(u16::from_be_bytes([descriptor[7], descriptor[8]]));
-        if size != 256 {
+        if !(256..=2048).contains(&size) || !size.is_multiple_of(16) {
             return Err("此板载配置格式尚未适配".into());
         }
         let profile = self.onboard_profile(feature)?;
@@ -852,7 +853,11 @@ fn crc16(bytes: &[u8]) -> u16 {
 }
 
 fn decode_onboard_stages(bytes: &[u8], active: u8) -> Result<Vec<crate::device::DpiStage>, String> {
-    if bytes.len() != 256 || crc16(&bytes[..254]) != u16::from_be_bytes([bytes[254], bytes[255]]) {
+    let len = bytes.len();
+    if !(256..=2048).contains(&len)
+        || !len.is_multiple_of(16)
+        || crc16(&bytes[..len - 2]) != u16::from_be_bytes([bytes[len - 2], bytes[len - 1]])
+    {
         return Err("板载 DPI 配置校验失败".into());
     }
     let mut stages = Vec::new();
@@ -1738,6 +1743,60 @@ mod tests {
             .onboard_dpi()
             .is_err());
         assert!(steps.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn onboard_stages_support_512_byte_sectors_like_g_pro_wireless() {
+        let mut bytes = vec![0xffu8; 512];
+        bytes[0] = 1; // 1000 Hz
+        bytes[1] = 0; // default DPI index
+        bytes[2] = 0;
+        for (index, value) in [400u16, 800, 1600, 3200, 0].into_iter().enumerate() {
+            let offset = 3 + index * 2;
+            bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        let crc = crc16(&bytes[..510]).to_be_bytes();
+        bytes[510..512].copy_from_slice(&crc);
+
+        let mut script = vec![
+            ping(),
+            data(0, 0, &[0x81, 0], &[3]),
+            data(3, 2, &[], &[1]),
+            // memory_model=1, profile_format=3 (G900/GPW), macro=1, profiles=5, oob=1, buttons=8, sectors=16, sector_size=512 (0x0200)
+            data(3, 0, &[], &[1, 3, 1, 5, 1, 8, 16, 2, 0, 0]),
+            data(3, 4, &[], &[0, 1]),
+        ];
+        for offset in (0..512u16).step_by(16) {
+            let addr = offset.to_be_bytes();
+            script.push(data(
+                3,
+                5,
+                &[0, 1, addr[0], addr[1]],
+                &bytes[usize::from(offset)..usize::from(offset) + 16],
+            ));
+        }
+        script.extend([
+            data(3, 4, &[], &[0, 1]),
+            data(3, 11, &[], &[0]),
+            data(3, 2, &[], &[1]),
+        ]);
+
+        let (channel, steps) = channel(script);
+        let dpi = Session::from_channel(channel, &target())
+            .unwrap()
+            .dpi_with_stages();
+        assert_eq!(dpi.current, Some(400));
+        assert_eq!(dpi.active_stage, Some(0));
+        assert_eq!(dpi.profile, Some(1));
+        assert!(dpi.stage_writable);
+        assert_eq!(dpi.stages.len(), 4);
+        assert!(steps.lock().unwrap().is_empty());
+
+        // 非法扇区大小（非 16 字节对齐或小于 256）应被拒绝。
+        assert!(decode_onboard_stages(&bytes[..128], 0).is_err());
+        let mut corrupt = bytes.clone();
+        corrupt[509] ^= 1;
+        assert!(decode_onboard_stages(&corrupt, 0).is_err());
     }
 
     #[test]

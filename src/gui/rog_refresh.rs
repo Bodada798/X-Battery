@@ -224,8 +224,13 @@ pub(super) fn pending_readings(state: &Shared) -> Vec<DeviceReading> {
         !state.devices.values().any(|record| record.link.as_ref()
             .is_some_and(|link| link_contains(link, interface)))
             && !state.key_aliases.get(&discovery_key(interface)).is_some_and(|key| state.devices.contains_key(key))
-            && !state.source_discoveries.get(&BackendId::RogKeyboard).is_some_and(|scan|
-                scan.targets.iter().any(|target| crate::backends::communication_group(target) == communication_group(interface)))
+            && ![BackendId::RogKeyboard, BackendId::RogSpeedNova].into_iter().any(|backend| {
+                state.source_discoveries.get(&backend).is_some_and(|scan| {
+                    scan.targets.iter().any(|target| {
+                        crate::backends::communication_group(target) == communication_group(interface)
+                    })
+                })
+            })
     }).map(|interface| {
         let model = crate::devices::find(interface.product_id);
         let family = model.map(|model| match model.kind {
@@ -648,6 +653,33 @@ mod tests {
         assert_eq!(pending.len(), crate::devices::DONGLES.len());
         assert!(pending.iter().all(|reading| reading.family == DeviceFamily::Unknown
             && !reading.connected && reading.battery.is_none() && reading.is_discovering()));
+    }
+
+    #[test]
+    fn speednova_receiver_placeholder_is_suppressed_once_speednova_backend_owns_the_same_dongle() {
+        let mut state = Shared::new(Settings::default());
+        let mut dongle_col01 = interface(r"\\?\hid#vid_0b05&pid_1ad0&mi_02&col01#8&abc123&0&0000#{hid}");
+        dongle_col01.product_id = 0x1ad0;
+        dongle_col01.product = "ROG SPEEDNOVA 8K RECEIVER".into();
+        let mut dongle_col03 = dongle_col01.clone();
+        dongle_col03.path = r"\\?\hid#vid_0b05&pid_1ad0&mi_02&col03#8&abc123&0&0002#{hid}".into();
+        dongle_col03.usage_page = 0xff01;
+
+        update_discoveries(
+            &mut state,
+            &hid::EnumerateReport { interfaces: vec![dongle_col01, dongle_col03.clone()], skipped: vec![] },
+            &BTreeMap::new(),
+        );
+        assert_eq!(pending_readings(&state).len(), 1);
+
+        let mut target = crate::backends::Target::new(BackendId::RogSpeedNova, &dongle_col03, 0);
+        target.name = "ROG Harpe II Ace".into();
+        target.family = DeviceFamily::Mouse;
+        state.source_discoveries.insert(
+            BackendId::RogSpeedNova,
+            crate::backends::BackendScan { targets: vec![target], presence: Default::default() },
+        );
+        assert!(pending_readings(&state).is_empty());
     }
 
     #[test]

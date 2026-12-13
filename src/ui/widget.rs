@@ -172,6 +172,7 @@ pub enum Pref {
     AutoCheckUpdates,
     UpdateNotify,
     AutoStart,
+    BatteryHistory,
     /// 电量页：充满效果开关（这个**是**写设备的）。
     FullEffect,
     /// 性能页：角度吸附开关。

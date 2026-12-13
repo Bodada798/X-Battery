@@ -1104,6 +1104,21 @@ fn draw_chart(p: &mut Painter, card: R, d: &Data, ui: &mut crate::ui::widget::Ui
         );
     }
 
+    if !d.cfg.battery_history_enabled {
+        p.text(
+            crate::ui::feedback::text(
+                "已关闭电量历史记录，可在「设置 → 数据与备份」中重新开启",
+                "Battery history recording is off. Re-enable it in Settings → Data & backup.",
+            ),
+            R::new(plot.x, plot.cy() - 10.0, plot.w, 20.0),
+            12.0,
+            false,
+            t.text3,
+            Align::Center,
+        );
+        return;
+    }
+
     match d.plot {
         None => {
             // 还没读完第一遍 —— 说「正在读取」，不要说「样本不足」。

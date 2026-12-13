@@ -155,7 +155,28 @@ fn clamp_rect_to_work(
     (x, y, w, h)
 }
 
+/// 仅调整窗口外框使其客户区满足给定逻辑尺寸，不改变窗口位置，也不套用主窗口最小尺寸（供弹窗与通用窗口使用）。
 pub fn keep_client_size(hwnd: Handle, want_w: f32, want_h: f32, scale: f32) {
+    let want_pw = (want_w * scale).round() as i32;
+    let want_ph = (want_h * scale).round() as i32;
+    let mut cr = crate::win32::Rect::default();
+    let mut wr = crate::win32::Rect::default();
+    crate::ui::canvas::get_client_rect(hwnd, &mut cr);
+    crate::ui::canvas::get_window_rect(hwnd, &mut wr);
+    let dw = (wr.width() - cr.width()).max(0);
+    let dh = (wr.height() - cr.height()).max(0);
+    crate::ui::canvas::set_window_pos(
+        hwnd,
+        0,
+        0,
+        want_pw + dw,
+        want_ph + dh,
+        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+    );
+}
+
+/// 主窗口启动时对齐客户区尺寸，并按所在显示器工作区钳制尺寸与位置，避免高界面缩放档位超出屏幕。
+pub fn fit_main_client_size(hwnd: Handle, want_w: f32, want_h: f32, scale: f32) {
     let want_pw = (want_w * scale).round() as i32;
     let want_ph = (want_h * scale).round() as i32;
     let mut cr = crate::win32::Rect::default();

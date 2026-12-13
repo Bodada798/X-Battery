@@ -43,7 +43,7 @@ fn control(i: &HidInterface) -> bool {
             || i.feature_len == 0
                 && i.usage_page == 1
                 && i.usage == 2
-                && (i.product_id != 0x00a6 || primary_interface(i))
+                && (!matches!(i.product_id, 0x00a6 | 0x00b7) || primary_interface(i))
                 && razer_capabilities::for_product(i.product_id).is_some())
 }
 
@@ -686,18 +686,17 @@ fn discover_targets_with_parents(interfaces: &[HidInterface],
     mut physical_parent: impl FnMut(&HidInterface) -> Option<String>) -> Vec<Target> {
     let candidates: Vec<_> = interfaces.iter().filter(|i| control(i)).collect();
     let advertised_parents: std::collections::BTreeSet<_> = if candidates.iter().any(|i|
-        i.product_id == 0x00a6 && i.feature_len == 0) {
-        candidates.iter().filter(|i| i.product_id == 0x00a6 && i.feature_len == LENGTH as u16)
-            .filter_map(|i| physical_parent(i)).collect()
+        matches!(i.product_id, 0x00a6 | 0x00b7) && i.feature_len == 0) {
+        candidates.iter().filter(|i| matches!(i.product_id, 0x00a6 | 0x00b7) && i.feature_len == LENGTH as u16)
+            .filter_map(|i| physical_parent(i).map(|parent| (i.product_id, parent))).collect()
     } else { Default::default() };
     // Probe all matching collections; a silent collection cannot permanently hide its sibling.
     let mut targets: Vec<_> = candidates
         .into_iter()
-        // Viper V2 Pro's extra mouse input is not another battery device (#40).
-        // Resolve real ancestry across USB MIs; equal names, VID/PID or firmware
-        // serials are not physical identity. Keep other models' fallback rules.
-        .filter(|i| i.product_id != 0x00a6 || i.feature_len != 0 || advertised_parents.is_empty()
-            || physical_parent(i).is_none_or(|parent| !advertised_parents.contains(&parent)))
+        // Viper V2 Pro (#40) 与 DeathAdder V3 Pro (#85) 的普通鼠标输入接口无 91 字节 Feature 能力，
+        // 若同一物理 USB 父设备已声明 91 字节 Feature 集合则过滤掉该冗余鼠标集合。
+        .filter(|i| !matches!(i.product_id, 0x00a6 | 0x00b7) || i.feature_len != 0 || advertised_parents.is_empty()
+            || physical_parent(i).is_none_or(|parent| !advertised_parents.contains(&(i.product_id, parent))))
         .map(|i| {
             let mut target = Target::new(BackendId::Razer, i, 0);
             if battery_only_interface(i) {
@@ -978,6 +977,25 @@ mod tests {
         advertised.path = advertised.path.replace("mi_01", "mi_02");
         assert_eq!(discover_targets_with_parents(&[fallback, advertised],
             |_| Some("same-parent".into())).len(), 2);
+    }
+
+    #[test]
+    fn deathadder_v3_pro_advertised_feature_channel_excludes_duplicate_zero_feature_mouse_interface() {
+        let fallback = battery_interface(0x00b7, "dav3");
+        let mut advertised = fallback.clone();
+        advertised.feature_len = 91;
+        advertised.path = advertised.path.replace("mi_00", "mi_02");
+        let targets = discover_targets_with_parents(&[fallback.clone(), advertised.clone()], |_| {
+            Some("usb\\vid_1532&pid_00b7\\dav3".into())
+        });
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].hid().unwrap().feature_len, 91);
+        assert_eq!(targets[0].hid().unwrap().path, advertised.path);
+        // 若仅有未声明 Feature 长度的主接口（MI_00）则仍保留回退能力；非主接口的 0 字节集合不再误入。
+        assert_eq!(discover_targets_with_parents(std::slice::from_ref(&fallback), |_| Some("usb\\vid_1532&pid_00b7\\dav3".into())).len(), 1);
+        let mut extra_mouse = fallback;
+        extra_mouse.path = extra_mouse.path.replace("mi_00", "mi_01");
+        assert!(discover_targets_with_parents(&[extra_mouse], |_| Some("usb\\vid_1532&pid_00b7\\dav3".into())).is_empty());
     }
 
     #[test]

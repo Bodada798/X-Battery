@@ -146,6 +146,8 @@ pub struct Settings {
     pub autostart_prompt_dismissed: bool,
     /// 是否已完成首次安装快速上手弹窗（旧版本升级时自动视为已完成，不打扰老用户）。
     pub onboarding_completed: bool,
+    /// 是否记录并保存设备电量历史（默认开启；关闭后不再采集新样本或写入历史文件）。
+    pub battery_history_enabled: bool,
     /// 界面配色：`"light"` 或 `"dark"`。
     ///
     /// 存成 `String` 而不是 [`crate::ui::theme::Mode`] 有两个原因：
@@ -188,6 +190,7 @@ impl Default for Settings {
             close_mode: "ask".to_string(),
             autostart_prompt_dismissed: false,
             onboarding_completed: false,
+            battery_history_enabled: true,
             theme: "system".to_string(),
             language: crate::i18n::Language::System,
             ui_scale: DEFAULT_UI_SCALE,
@@ -351,6 +354,12 @@ impl Settings {
                         )),
                     }
                 }
+                "battery_history_enabled" => match parse_bool(v) {
+                    Some(b) => s.battery_history_enabled = b,
+                    None => warnings.push(format!(
+                        "battery_history_enabled={v} 不是布尔值（true/false），已忽略"
+                    )),
+                },
                 "close_to_tray" => match parse_bool(v) {
                     Some(b) => legacy_close = Some(b),
                     None => warnings.push(format!("close_to_tray={v} 不是布尔值，已忽略")),
@@ -528,8 +537,13 @@ impl Settings {
         ));
         s.push_str("# 是否已完成首次安装快速上手引导（true/false）。\n");
         s.push_str(&format!(
-            "onboarding_completed={}\n\n",
+            "onboarding_completed={}\n",
             self.onboarding_completed
+        ));
+        s.push_str("# 是否记录设备电量历史曲线与续航估算（true/false，默认 true）。\n");
+        s.push_str(&format!(
+            "battery_history_enabled={}\n\n",
+            self.battery_history_enabled
         ));
         s.push_str("# 界面配色：system（默认，跟随系统深浅色）/ light（浅色）/ dark（深色）。\n");
         s.push_str("# 程序里也能切换，切换后这里会被回写。\n");
@@ -1087,5 +1101,18 @@ mod preset_tests {
         assert!(!bad.taskbar_hide_no_battery);
         assert!(!bad.no_battery_taskbar_prompt_dismissed);
         assert_eq!(warnings.len(), 2);
+    }
+
+    #[test]
+    fn battery_history_enabled_defaults_true_and_roundtrips() {
+        assert!(Settings::default().battery_history_enabled);
+        let cfg = Settings { battery_history_enabled: false, ..Default::default() };
+        let (loaded, warnings) = Settings::parse_collect(&cfg.to_text());
+        assert!(warnings.is_empty());
+        assert!(!loaded.battery_history_enabled);
+
+        let (bad, warnings) = Settings::parse_collect("battery_history_enabled=invalid\n");
+        assert!(bad.battery_history_enabled);
+        assert_eq!(warnings.len(), 1);
     }
 }

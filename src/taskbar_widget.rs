@@ -113,7 +113,75 @@ static NOTIFY_WINDOW: AtomicUsize = AtomicUsize::new(0);
 static CLICK_MESSAGE: AtomicU32 = AtomicU32::new(0);
 static CLASS_REGISTERED: AtomicU32 = AtomicU32::new(0);
 static REPAINT_REQUESTED: AtomicU32 = AtomicU32::new(0);
+static LOCATION_SYNC_PENDING: AtomicU32 = AtomicU32::new(0);
 static HOVERED: AtomicUsize = AtomicUsize::new(0);
+static TRACKED_TASKBARS: OnceLock<Mutex<Vec<usize>>> = OnceLock::new();
+
+const EVENT_OBJECT_LOCATIONCHANGE: u32 = 0x800B;
+const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
+const OBJID_WINDOW: i32 = 0;
+
+type WinEventProc = unsafe extern "system" fn(
+    hook: Handle,
+    event: u32,
+    hwnd: Handle,
+    id_object: i32,
+    id_child: i32,
+    event_thread: u32,
+    event_time: u32,
+);
+
+fn tracked_taskbars() -> &'static Mutex<Vec<usize>> {
+    TRACKED_TASKBARS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn track_taskbar(taskbar: Handle) {
+    if taskbar.is_null() { return; }
+    let mut bars = tracked_taskbars().lock().unwrap_or_else(|p| p.into_inner());
+    let key = taskbar as usize;
+    if !bars.contains(&key) {
+        bars.push(key);
+    }
+}
+
+fn untrack_taskbar(taskbar: Handle) {
+    if taskbar.is_null() { return; }
+    let mut bars = tracked_taskbars().lock().unwrap_or_else(|p| p.into_inner());
+    let key = taskbar as usize;
+    if let Some(pos) = bars.iter().position(|item| *item == key) {
+        bars.swap_remove(pos);
+    }
+}
+
+unsafe extern "system" fn taskbar_location_event_proc(
+    _hook: Handle,
+    _event: u32,
+    hwnd: Handle,
+    id_object: i32,
+    id_child: i32,
+    _event_thread: u32,
+    _event_time: u32,
+) {
+    if id_object != OBJID_WINDOW || id_child != 0 || hwnd.is_null() {
+        return;
+    }
+    let tracked = tracked_taskbars()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .contains(&(hwnd as usize));
+    if !tracked {
+        return;
+    }
+    if LOCATION_SYNC_PENDING.swap(1, Ordering::AcqRel) == 0 {
+        let notify = NOTIFY_WINDOW.load(Ordering::Relaxed) as Handle;
+        let message = CLICK_MESSAGE.load(Ordering::Relaxed);
+        if !notify.is_null() && message != 0 {
+            unsafe { PostMessageW(notify, message, CLICK_REPAINT, 0) };
+        } else {
+            LOCATION_SYNC_PENDING.store(0, Ordering::Release);
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MonitorOption {
@@ -266,6 +334,16 @@ extern "system" {
         display_device: *mut DisplayDeviceW,
         flags: u32,
     ) -> i32;
+    fn SetWinEventHook(
+        event_min: u32,
+        event_max: u32,
+        hmod_win_event_proc: Handle,
+        pfn_win_event_proc: WinEventProc,
+        id_process: u32,
+        id_thread: u32,
+        dw_flags: u32,
+    ) -> Handle;
+    fn UnhookWinEvent(hook: Handle) -> i32;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -291,6 +369,7 @@ pub struct StripItem {
 struct StripInstance {
     hwnd: Handle,
     taskbar: Handle,
+    location_hook: Handle,
     is_primary: bool,
     layout: Option<(StripContent, bool, u32, render::Layout)>,
     rendered: Option<(usize, i32, bool)>,
@@ -301,9 +380,32 @@ struct StripInstance {
 
 impl StripInstance {
     fn new(hwnd: Handle, taskbar: Handle, is_primary: bool) -> Self {
+        let location_hook = if !hwnd.is_null() && !taskbar.is_null() {
+            track_taskbar(taskbar);
+            let mut pid = 0u32;
+            let tid = unsafe { GetWindowThreadProcessId(taskbar, &mut pid) };
+            if pid != 0 && tid != 0 {
+                unsafe {
+                    SetWinEventHook(
+                        EVENT_OBJECT_LOCATIONCHANGE,
+                        EVENT_OBJECT_LOCATIONCHANGE,
+                        ptr::null_mut(),
+                        taskbar_location_event_proc,
+                        pid,
+                        tid,
+                        WINEVENT_OUTOFCONTEXT,
+                    )
+                }
+            } else {
+                ptr::null_mut()
+            }
+        } else {
+            ptr::null_mut()
+        };
         Self {
             hwnd,
             taskbar,
+            location_hook,
             is_primary,
             layout: None,
             rendered: None,
@@ -389,6 +491,14 @@ impl StripInstance {
     }
 
     fn destroy(&mut self) {
+        let hook = core::mem::replace(&mut self.location_hook, ptr::null_mut());
+        if !hook.is_null() {
+            unsafe { UnhookWinEvent(hook) };
+        }
+        let taskbar = core::mem::replace(&mut self.taskbar, ptr::null_mut());
+        if !taskbar.is_null() {
+            untrack_taskbar(taskbar);
+        }
         let hwnd = core::mem::replace(&mut self.hwnd, ptr::null_mut());
         if !hwnd.is_null() {
             let _ = HOVERED.compare_exchange(hwnd as usize, 0, Ordering::AcqRel, Ordering::Acquire);
@@ -396,7 +506,6 @@ impl StripInstance {
                 unsafe { DestroyWindow(hwnd) };
             }
         }
-        self.taskbar = ptr::null_mut();
         self.layout = None;
         self.rendered = None;
         self.rendered_size = (0, 0);
@@ -440,7 +549,7 @@ impl StripInstance {
         };
         let tray = find_tray_notify(taskbar);
         if !horizontal_taskbar_exposed(bar, tray_rect, monitor_info.rc_monitor) {
-            self.request_hide(was_visible);
+            self.hide_now();
             return;
         }
         let foreground = unsafe { GetForegroundWindow() };
@@ -805,6 +914,7 @@ impl TaskbarWidget {
     }
 
     fn update(&self, recreate: bool) {
+        LOCATION_SYNC_PENDING.store(0, Ordering::Release);
         self.updates.run(recreate, |recreate| {
             if recreate || !self.enabled.get() { self.destroy(); }
             if self.enabled.get() {
@@ -1477,8 +1587,13 @@ fn covers_monitor(window: Rect, monitor: Rect) -> bool {
 }
 
 fn horizontal_taskbar_exposed(bar: Rect, tray: Rect, monitor: Rect) -> bool {
-    horizontal_taskbar_supported(bar, tray)
-        && bar.top >= monitor.top && bar.bottom <= monitor.bottom + 8
+    if !horizontal_taskbar_supported(bar, tray) {
+        return false;
+    }
+    // 自动隐藏任务栏收起时只露出 ~2px 边线；只要滑出面积超过 8px 即立刻显示，
+    // 作为 WS_CHILD 随任务栏本体同步滑动，避免停稳后突然弹出。
+    let overlap = bar.bottom.min(monitor.bottom) - bar.top.max(monitor.top);
+    overlap > 8
 }
 
 fn strip_available_width(
@@ -2259,6 +2374,17 @@ mod tests {
         assert!(!horizontal_taskbar_exposed(Rect::new(-1920, -46, 0, 2), tray, monitor));
         assert!(horizontal_taskbar_exposed(Rect::new(-1920, 0, 0, 48),
             Rect::new(-220, 0, 0, 48), monitor));
+        // 自动隐藏任务栏开始从底部或顶部滑出时（露出超过 8px），立即放行以随动画平滑滑入。
+        assert!(horizontal_taskbar_exposed(
+            Rect::new(-1920, 1068, 0, 1116),
+            Rect::new(-220, 1068, 0, 1116),
+            monitor
+        ));
+        assert!(horizontal_taskbar_exposed(
+            Rect::new(-1920, -36, 0, 12),
+            Rect::new(-220, -36, 0, 12),
+            monitor
+        ));
         assert!(!horizontal_taskbar_exposed(bar, Rect::default(), monitor));
     }
 

@@ -1207,7 +1207,7 @@ impl Shared {
     }
 
     fn observe_history(&mut self) {
-        if self.store_update_pending {
+        if self.store_update_pending || !self.cfg.battery_history_enabled {
             return;
         }
         let now = std::time::Instant::now();
@@ -1226,6 +1226,13 @@ impl Shared {
     }
 
     fn reset_history(&mut self) {
+        self.history_epoch = self.history_epoch.wrapping_add(1);
+        self.histories.clear();
+        self.history_tracker.reset();
+    }
+
+    /// 用户在设置中关闭电量历史记录时暂停采样并清空内存中的旧估算，但保留磁盘上原有历史文件。
+    fn pause_history(&mut self) {
         self.history_epoch = self.history_epoch.wrapping_add(1);
         self.histories.clear();
         self.history_tracker.reset();
@@ -1554,6 +1561,8 @@ struct Signal {
     shutdown: AtomicBool,
     /// 最近一次用户活动触发的补读时刻（节流用）。
     last_activity: Mutex<Option<std::time::Instant>>,
+    /// 最近一次系统设备热插拔（`WM_DEVICECHANGE`）触发的刷新时刻（节流 1 秒）。
+    last_device_change: Mutex<Option<std::time::Instant>>,
 }
 
 impl Signal {
@@ -1561,6 +1570,7 @@ impl Signal {
         Signal {
             poke: Mutex::new(0),
             last_activity: Mutex::new(None),
+            last_device_change: Mutex::new(None),
             cv: Condvar::new(),
             interval_ms: AtomicU64::new(interval_sec.saturating_mul(1000)),
             wake_probe: AtomicBool::new(false),
@@ -1587,6 +1597,28 @@ impl Signal {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
             let due = activity_due(*last, now);
+            if due {
+                *last = Some(now);
+            }
+            due
+        };
+        if due {
+            self.request_refresh();
+        }
+        due
+    }
+
+    /// 收到 Windows `WM_DEVICECHANGE` 热插拔事件时节流唤醒后台扫描，兼顾即插即用与低空转。
+    fn note_device_change(&self) -> bool {
+        let now = std::time::Instant::now();
+        let due = {
+            let mut last = self
+                .last_device_change
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let due = last
+                .map(|t| now.saturating_duration_since(t) >= Duration::from_secs(1))
+                .unwrap_or(true);
             if due {
                 *last = Some(now);
             }
@@ -1653,18 +1685,33 @@ fn hid_backends() -> impl Iterator<Item = crate::backends::BackendId> {
     })
 }
 
+fn hid_backend_interval_ms(
+    backend: crate::backends::BackendId,
+    active: bool,
+    interval_ms: &impl Fn(Option<u64>) -> u64,
+) -> u64 {
+    // 只有当前确实接入了该后端物理设备时，才启用被动/快节奏上限（如 2s/10s）；
+    // 未接入设备的后端仅按用户刷新周期兜底，配合 WM_DEVICECHANGE 即插即用，避免空机每 2 秒全量扫 HID。
+    if active {
+        interval_ms(backend.publish_interval_limit_ms())
+    } else {
+        interval_ms(None)
+    }
+}
+
 fn due_hid_backends(
     last_run: &BTreeMap<crate::backends::BackendId, std::time::Instant>,
     now: std::time::Instant,
     force_all: bool,
+    is_active: impl Fn(crate::backends::BackendId) -> bool,
     interval_ms: impl Fn(Option<u64>) -> u64,
 ) -> Vec<crate::backends::BackendId> {
     hid_backends()
         .filter(|backend| {
             force_all
                 || last_run.get(backend).is_none_or(|last| {
-                    now.saturating_duration_since(*last)
-                        >= Duration::from_millis(interval_ms(backend.publish_interval_limit_ms()))
+                    let due_ms = hid_backend_interval_ms(*backend, is_active(*backend), &interval_ms);
+                    now.saturating_duration_since(*last) >= Duration::from_millis(due_ms)
                 })
         })
         .collect()
@@ -1673,11 +1720,16 @@ fn due_hid_backends(
 fn next_hid_wait(
     last_run: &BTreeMap<crate::backends::BackendId, std::time::Instant>,
     now: std::time::Instant,
+    is_active: impl Fn(crate::backends::BackendId) -> bool,
     interval_ms: impl Fn(Option<u64>) -> u64,
 ) -> Duration {
     let mut soonest: Option<Duration> = None;
     for backend in hid_backends() {
-        let interval = Duration::from_millis(interval_ms(backend.publish_interval_limit_ms()));
+        let interval = Duration::from_millis(hid_backend_interval_ms(
+            backend,
+            is_active(backend),
+            &interval_ms,
+        ));
         let remaining = last_run
             .get(&backend)
             .map_or(Duration::ZERO, |last| {
@@ -1686,6 +1738,21 @@ fn next_hid_wait(
         soonest = Some(soonest.map_or(remaining, |cur| cur.min(remaining)));
     }
     soonest.unwrap_or(Duration::from_secs(1)).max(Duration::from_millis(50))
+}
+
+/// 仅当强制刷新、到达完整发现周期或有非活跃后端到期时才执行全量 SetupDi/HID 枚举；
+/// 已接入设备的快节奏刷新直接复用缓存目标通知其专属 worker，免去反复打开系统无关 HID 句柄。
+fn needs_full_hid_scan(
+    force_all: bool,
+    due: &[crate::backends::BackendId],
+    is_active: impl Fn(crate::backends::BackendId) -> bool,
+    last_full_scan: Option<std::time::Instant>,
+    now: std::time::Instant,
+    full_interval: Duration,
+) -> bool {
+    force_all
+        || last_full_scan.is_none_or(|last| now.saturating_duration_since(last) >= full_interval)
+        || due.iter().any(|backend| !is_active(*backend))
 }
 
 /// 休眠时缩短轮询间隔，让鼠标移动唤醒后能自动恢复托盘电量。
@@ -2338,8 +2405,8 @@ pub fn run(
 
     crate::ui::frame::go_frameless(hwnd);
     // 客户区要从 1100×740 起算。改样式之后客户区已经变成「整个窗口」，
-    // 所以这一步是把窗口本身收到「客户区正好 1100×740」。
-    crate::ui::frame::keep_client_size(hwnd, WIN_W, WIN_H, scale);
+    // 所以这一步是把窗口本身收到「客户区正好 1100×740」（高缩放档位下自动钳制在工作区内）。
+    crate::ui::frame::fit_main_client_size(hwnd, WIN_W, WIN_H, scale);
     // 无边框窗口默认是直角硬边，开系统原生圆角让它和桌面柔和衔接（#5）。
     // Win10 等老系统上这一步静默失败，退回直角，属于正常降级。
     crate::dwm::set_round_corners(hwnd);
@@ -2525,66 +2592,105 @@ pub fn run(
             let mut plots: BTreeMap<String, Arc<crate::chart::Plot>> = Default::default();
             let mut loaded_epoch = None;
             let mut reload_at = std::time::Instant::now();
+            let mut last_enabled = true;
             while !signal_c.shutdown.load(Ordering::Relaxed) {
+                let mut notify_ui = false;
                 {
                     let _guard = gate.lock().unwrap_or_else(|e| e.into_inner());
-                    let (samples, aliases, aliases_changed, owner, epoch, keys) = {
-                        let mut s = lock_shared(&shared_c);
-                        s.observe_history();
-                        let (samples, pending_aliases) = s.history_tracker.take_pending();
-                        let aliases_changed = !pending_aliases.is_empty();
-                        let mut aliases: Vec<_> = s.key_aliases.iter().map(|(old,new)| (old.clone(),new.clone())).collect();
-                        aliases.extend(pending_aliases);
-                        // Legacy files had no key and only sampled the primary
-                        // ROG mouse. Do not assign them when ownership is ambiguous.
-                        let owner = legacy_rog_history_owner(&s.devices);
-                        (samples, aliases, aliases_changed, owner, s.history_epoch,
-                            s.devices.keys().cloned().collect::<Vec<_>>())
-                    };
-                    let reloading = loaded_epoch != Some(epoch) || reload_at.elapsed() >= Duration::from_secs(30);
-                    let result = if !samples.is_empty() || aliases_changed
-                        || (reloading && !aliases.is_empty())
-                        || (owner.is_some() && !cached.legacy.is_empty()) {
-                        Some(crate::history::update_device_history(&samples, &aliases, owner.as_deref()))
-                    } else if reloading { Some(crate::history::load_device_history()) } else { None };
-                    if let Some(result) = result {
-                        match result {
-                            Ok(file) => {
-                                cached = file;
-                                loaded_epoch = Some(epoch);
-                                reload_at = std::time::Instant::now();
-                            }
-                            Err(error) => {
-                                crate::diagnostics::event_once("history_update_failed", &error);
-                                lock_shared(&shared_c).history_tracker.retry(samples, aliases);
+                    let enabled = lock_shared(&shared_c).cfg.battery_history_enabled;
+                    if !enabled {
+                        if last_enabled {
+                            cached = Default::default();
+                            plotted.clear();
+                            plots.clear();
+                            loaded_epoch = None;
+                            let mut s = lock_shared(&shared_c);
+                            s.histories.clear();
+                            let _ = s.history_tracker.take_pending();
+                            notify_ui = true;
+                        }
+                        last_enabled = false;
+                    } else {
+                        if !last_enabled {
+                            loaded_epoch = None;
+                            last_enabled = true;
+                        }
+                        let (samples, aliases, aliases_changed, owner, epoch, keys) = {
+                            let mut s = lock_shared(&shared_c);
+                            s.observe_history();
+                            let (samples, pending_aliases) = s.history_tracker.take_pending();
+                            let aliases_changed = !pending_aliases.is_empty();
+                            let mut aliases: Vec<_> = s.key_aliases.iter().map(|(old,new)| (old.clone(),new.clone())).collect();
+                            aliases.extend(pending_aliases);
+                            // Legacy files had no key and only sampled the primary
+                            // ROG mouse. Do not assign them when ownership is ambiguous.
+                            let owner = legacy_rog_history_owner(&s.devices);
+                            (samples, aliases, aliases_changed, owner, s.history_epoch,
+                                s.devices.keys().cloned().collect::<Vec<_>>())
+                        };
+                        let reloading = loaded_epoch != Some(epoch) || reload_at.elapsed() >= Duration::from_secs(30);
+                        let result = if !samples.is_empty() || aliases_changed
+                            || (reloading && !aliases.is_empty())
+                            || (owner.is_some() && !cached.legacy.is_empty()) {
+                            Some(crate::history::update_device_history(&samples, &aliases, owner.as_deref()))
+                        } else if reloading { Some(crate::history::load_device_history()) } else { None };
+                        if let Some(result) = result {
+                            match result {
+                                Ok(file) => {
+                                    cached = file;
+                                    loaded_epoch = Some(epoch);
+                                    reload_at = std::time::Instant::now();
+                                    notify_ui = true;
+                                }
+                                Err(error) => {
+                                    crate::diagnostics::event_once("history_update_failed", &error);
+                                    lock_shared(&shared_c).history_tracker.retry(samples, aliases);
+                                }
                             }
                         }
-                    }
-                    if loaded_epoch == Some(epoch) {
-                        let mut views = BTreeMap::new();
-                        for key in keys {
-                            let rows = cached.devices.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-                            if plotted.get(&key).map(Vec::as_slice) != Some(rows) {
-                                plots.insert(key.clone(), Arc::new(crate::chart::build(rows)));
-                                plotted.insert(key.clone(), rows.to_vec());
+                        if loaded_epoch == Some(epoch) {
+                            let mut views = BTreeMap::new();
+                            for key in keys {
+                                let rows = cached.devices.get(&key).map(Vec::as_slice).unwrap_or(&[]);
+                                if plotted.get(&key).map(Vec::as_slice) != Some(rows) {
+                                    plots.insert(key.clone(), Arc::new(crate::chart::build(rows)));
+                                    plotted.insert(key.clone(), rows.to_vec());
+                                    notify_ui = true;
+                                }
+                                views.insert(key.clone(), crate::history::HistoryView {
+                                    plot: plots.get(&key).cloned(), rows: rows.len(),
+                                    estimate: Default::default(),
+                                });
                             }
-                            views.insert(key.clone(), crate::history::HistoryView {
-                                plot: plots.get(&key).cloned(), rows: rows.len(),
-                                estimate: Default::default(),
-                            });
-                        }
-                        let mut s = lock_shared(&shared_c);
-                        if s.history_epoch == epoch {
-                            let now = snapshot::now_unix() as i64;
-                            for (key, view) in &mut views {
-                                let rows = cached.devices.get(key).map(Vec::as_slice).unwrap_or(&[]);
-                                view.estimate = s.history_tracker.estimate(key, rows, now);
+                            let mut s = lock_shared(&shared_c);
+                            if s.history_epoch == epoch {
+                                let now = snapshot::now_unix() as i64;
+                                for (key, view) in &mut views {
+                                    let rows = cached.devices.get(key).map(Vec::as_slice).unwrap_or(&[]);
+                                    view.estimate = s.history_tracker.estimate(key, rows, now);
+                                }
+                                let changed = s.histories.len() != views.len()
+                                    || s.histories.iter().zip(views.iter()).any(|((ka, va), (kb, vb))| {
+                                        ka != kb
+                                            || va.rows != vb.rows
+                                            || va.estimate.known != vb.estimate.known
+                                            || va.estimate.text != vb.estimate.text
+                                            || va.estimate.samples != vb.estimate.samples
+                                            || va.estimate.stale_seconds != vb.estimate.stale_seconds
+                                            || va.estimate.approximate != vb.estimate.approximate
+                                            || va.plot.as_ref().map(|p| p.revision) != vb.plot.as_ref().map(|p| p.revision)
+                                    });
+                                if changed {
+                                    s.histories = views;
+                                    notify_ui = true;
+                                }
                             }
-                            s.histories = views;
                         }
                     }
                 }
-                sender_c.notice();
+                if notify_ui {
+                    sender_c.notice();
+                }
                 std::thread::sleep(Duration::from_secs(1));
             }
         })
@@ -2604,18 +2710,39 @@ pub fn run(
         std::thread::spawn(move || {
             if crate::mock::enabled() { return; }
             let mut seen = 0;
-            while signal_t.wait_for_work_with_limit(&mut seen, backend.publish_interval_limit_ms()) {
+            let mut had_targets = false;
+            loop {
+                // 未接入 XInput 手柄时退回 10s 兜底（热插拔仍由 WM_DEVICECHANGE 即时唤醒），
+                // 避免无手柄机器每 2 秒空轮询并唤醒主界面线程。
+                let limit = if backend == crate::backends::BackendId::XInput && !had_targets {
+                    Some(10_000)
+                } else {
+                    backend.publish_interval_limit_ms()
+                };
+                let wait = Duration::from_millis(signal_t.work_interval_ms(limit));
+                let Some(poked) = signal_t.wait_until_poked_or_timeout(&mut seen, wait) else {
+                    break;
+                };
                 let generation = *lock_shared(&shared_t).source_write_gen.get(&backend).unwrap_or(&0);
                 let poll = crate::backends::poll_backend(backend, false).unwrap_or_default();
+                let has_targets = !poll.snapshots.is_empty();
                 let mut state = lock_shared(&shared_t);
-                state.discovery_pending.remove(&backend);
+                let pending_removed = state.discovery_pending.remove(&backend);
                 state.publish_additional(backend, poll, generation, seen);
+                let mut saved_keys = false;
                 if state.device_keys_dirty {
-                    if settings::save(&state.cfg).is_ok() { state.device_keys_dirty = false; }
-                    else { tray_log("device identity preferences save failed"); }
+                    if settings::save(&state.cfg).is_ok() {
+                        state.device_keys_dirty = false;
+                        saved_keys = true;
+                    } else {
+                        tray_log("device identity preferences save failed");
+                    }
                 }
                 drop(state);
-                sender_t.notice();
+                if poked || had_targets || has_targets || pending_removed || saved_keys {
+                    sender_t.notice();
+                }
+                had_targets = has_targets;
             }
         })
     })
@@ -2632,88 +2759,146 @@ pub fn run(
                 let mut seen = 0;
                 let mut workers: BTreeMap<crate::backends::BackendId, device_workers::Workers> =
                     BTreeMap::new();
+                let mut cached_scans: BTreeMap<crate::backends::BackendId, crate::backends::BackendScan> =
+                    BTreeMap::new();
                 let mut last_run: BTreeMap<crate::backends::BackendId, std::time::Instant> =
                     BTreeMap::new();
+                let mut last_full_scan: Option<std::time::Instant> = None;
                 let mut force_all = true;
                 loop {
                     if signal_t.shutdown.load(Ordering::Relaxed) { break; }
                     let now = std::time::Instant::now();
-                    let due = due_hid_backends(&last_run, now, force_all, |limit| {
-                        signal_t.work_interval_ms(limit)
-                    });
+                    let due = due_hid_backends(
+                        &last_run,
+                        now,
+                        force_all,
+                        |backend| workers.contains_key(&backend),
+                        |limit| signal_t.work_interval_ms(limit),
+                    );
+                    let full_interval = Duration::from_millis(signal_t.work_interval_ms(None));
+                    let run_full_scan = !due.is_empty()
+                        && needs_full_hid_scan(
+                            force_all,
+                            &due,
+                            |backend| workers.contains_key(&backend),
+                            last_full_scan,
+                            now,
+                            full_interval,
+                        );
+                    let was_forced = force_all;
                     force_all = false;
                     if !due.is_empty() {
-                        let pass = crate::backends::HidDiscoveryPass::scan();
-                        let pass_time = std::time::Instant::now();
-                        for backend in due {
-                            last_run.insert(backend, pass_time);
-                            let scan_result = match &pass {
-                                Ok(shared_pass) => shared_pass.discover(backend),
-                                Err(error) => Err(error.clone()),
-                            };
-                            match scan_result {
-                                Ok(scan) => {
-                                    {
+                        if run_full_scan {
+                            let pass = crate::backends::HidDiscoveryPass::scan();
+                            let pass_time = std::time::Instant::now();
+                            last_full_scan = Some(pass_time);
+                            let mut notify_ui = was_forced;
+                            for backend in due {
+                                last_run.insert(backend, pass_time);
+                                let scan_result = match &pass {
+                                    Ok(shared_pass) => shared_pass.discover(backend),
+                                    Err(error) => Err(error.clone()),
+                                };
+                                match scan_result {
+                                    Ok(scan) => {
+                                        let had_cached = cached_scans.contains_key(&backend);
+                                        if scan.targets.is_empty() {
+                                            cached_scans.remove(&backend);
+                                        } else {
+                                            cached_scans.insert(backend, scan.clone());
+                                        }
+                                        {
+                                            let mut state = lock_shared(&shared_t);
+                                            if state.discovery_pending.remove(&backend) {
+                                                notify_ui = true;
+                                            }
+                                            if scan.targets.is_empty() {
+                                                if state.source_discoveries.remove(&backend).is_some() {
+                                                    notify_ui = true;
+                                                }
+                                            } else {
+                                                state.source_discoveries.insert(backend, scan.clone());
+                                                notify_ui = true;
+                                            }
+                                            state.source_completed.retain(|(source, group), _| {
+                                                *source != backend
+                                                    || scan.targets.iter().any(|target| {
+                                                        crate::backends::communication_group(target)
+                                                            == *group
+                                                    })
+                                            });
+                                            merge_additional_update(
+                                                &mut state,
+                                                backend,
+                                                scan.presence.clone(),
+                                                std::time::Instant::now(),
+                                                Publication::Presence,
+                                            );
+                                            device_workers::cancel_missing_commands(
+                                                &mut state,
+                                                backend,
+                                                &scan.targets,
+                                            );
+                                            if scan.targets.is_empty() {
+                                                state.complete_refresh(backend, seen);
+                                            }
+                                        }
+                                        if !scan.targets.is_empty() || workers.contains_key(&backend) {
+                                            workers.entry(backend).or_default().update(
+                                                backend, &scan, seen, &shared_t, &signal_t, sender_t,
+                                            );
+                                        }
+                                        if had_cached && scan.targets.is_empty() {
+                                            workers.remove(&backend);
+                                            notify_ui = true;
+                                        }
+                                    }
+                                    Err(error) => {
+                                        crate::diagnostics::event_once("device_discovery_failed", &error);
+                                        cached_scans.remove(&backend);
+                                        workers.remove(&backend);
                                         let mut state = lock_shared(&shared_t);
                                         state.discovery_pending.remove(&backend);
-                                        if scan.targets.is_empty() {
-                                            state.source_discoveries.remove(&backend);
-                                        } else {
-                                            state.source_discoveries.insert(backend, scan.clone());
-                                        }
-                                        state.source_completed.retain(|(source, group), _| {
-                                            *source != backend
-                                                || scan.targets.iter().any(|target| {
-                                                    crate::backends::communication_group(target)
-                                                        == *group
-                                                })
-                                        });
-                                        merge_additional_update(
-                                            &mut state,
-                                            backend,
-                                            scan.presence.clone(),
-                                            std::time::Instant::now(),
-                                            Publication::Presence,
-                                        );
-                                        device_workers::cancel_missing_commands(
-                                            &mut state,
-                                            backend,
-                                            &scan.targets,
-                                        );
-                                        if scan.targets.is_empty() {
-                                            state.complete_refresh(backend, seen);
-                                        }
-                                    }
-                                    if !scan.targets.is_empty() || workers.contains_key(&backend) {
-                                        workers.entry(backend).or_default().update(
-                                            backend, &scan, seen, &shared_t, &signal_t, sender_t,
-                                        );
+                                        merge_additional(&mut state, backend, Default::default());
+                                        state.complete_refresh(backend, seen);
+                                        notify_ui = true;
                                     }
                                 }
-                                Err(error) => {
-                                    crate::diagnostics::event_once("device_discovery_failed", &error);
-                                    let mut state = lock_shared(&shared_t);
-                                    state.discovery_pending.remove(&backend);
-                                    merge_additional(&mut state, backend, Default::default());
-                                    state.complete_refresh(backend, seen);
+                            }
+                            {
+                                let mut state = lock_shared(&shared_t);
+                                if state.device_keys_dirty {
+                                    if settings::save(&state.cfg).is_ok() {
+                                        state.device_keys_dirty = false;
+                                        notify_ui = true;
+                                    } else {
+                                        tray_log("device identity preferences save failed");
+                                    }
+                                }
+                            }
+                            if notify_ui {
+                                sender_t.notice();
+                            }
+                        } else {
+                            // 仅已连接设备的快节奏心跳：直接复用缓存目标唤醒专属 worker，
+                            // 不触发系统全量 HID 枚举，大幅降低后台 I/O 与 CPU 占用。
+                            let tick_time = std::time::Instant::now();
+                            for backend in due {
+                                last_run.insert(backend, tick_time);
+                                if let Some(scan) = cached_scans.get(&backend) {
+                                    workers.entry(backend).or_default().update(
+                                        backend, scan, seen, &shared_t, &signal_t, sender_t,
+                                    );
                                 }
                             }
                         }
-                        {
-                            let mut state = lock_shared(&shared_t);
-                            if state.device_keys_dirty {
-                                if settings::save(&state.cfg).is_ok() {
-                                    state.device_keys_dirty = false;
-                                } else {
-                                    tray_log("device identity preferences save failed");
-                                }
-                            }
-                        }
-                        sender_t.notice();
                     }
-                    let wait = next_hid_wait(&last_run, std::time::Instant::now(), |limit| {
-                        signal_t.work_interval_ms(limit)
-                    });
+                    let wait = next_hid_wait(
+                        &last_run,
+                        std::time::Instant::now(),
+                        |backend| workers.contains_key(&backend),
+                        |limit| signal_t.work_interval_ms(limit),
+                    );
                     match signal_t.wait_until_poked_or_timeout(&mut seen, wait) {
                         Some(poked) => {
                             if poked {
@@ -2874,6 +3059,11 @@ pub fn run(
                     }
                 }
                 return Some(0);
+            }
+            if msg == 0x0219 && matches!(wp, 0x0007 | 0x8000 | 0x8004) {
+                // USB/HID 外设热插拔时立即节流触发发现扫描，无需平时高频全量扫 HID。
+                signal_min.note_device_change();
+                return None;
             }
             if msg == crate::store::WM_STORE_ACTION {
                 // 通知按钮通过内部协议投递动作，全程在后台执行，绝不强行弹出主窗口；
@@ -3680,8 +3870,14 @@ pub fn run(
                 let generation = s.source_write_gen.entry(backend).or_default();
                 *generation = generation.wrapping_add(1);
             }
-            let (samples, mut aliases) = s.history_tracker.take_pending();
-            aliases.extend(s.key_aliases.iter().map(|(old, new)| (old.clone(), new.clone())));
+            let (samples, aliases) = if s.cfg.battery_history_enabled {
+                let (samples, mut aliases) = s.history_tracker.take_pending();
+                aliases.extend(s.key_aliases.iter().map(|(old, new)| (old.clone(), new.clone())));
+                (samples, aliases)
+            } else {
+                let _ = s.history_tracker.take_pending();
+                (Vec::new(), Vec::new())
+            };
             (samples, aliases)
         };
         if !samples.is_empty() || !aliases.is_empty() {

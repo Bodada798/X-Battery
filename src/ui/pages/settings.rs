@@ -520,9 +520,9 @@ fn compact_path(path: &str, max_len: usize) -> String {
 }
 
 
-fn settings_data(p: &mut Painter, ui: &mut Ui, _d: &Data, c: &mut Cursor) {
+fn settings_data(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     c.h2(p, crate::tr!("数据备份与历史"), true);
-    let card = c.card(p, layout::ROW_H * 2.0);
+    let card = c.card(p, layout::ROW_H * 3.0);
     let mut y = card.y;
     // 备份与还原
     {
@@ -538,6 +538,25 @@ fn settings_data(p: &mut Painter, ui: &mut Ui, _d: &Data, c: &mut Cursor) {
         button(p, ui, b1, crate::tr!("备份到文件"), false, Act::Backup);
         let b2 = R::new(b1.right() + 10.0, ctl.cy() - 15.0, 105.0, 30.0);
         button(p, ui, b2, crate::tr!("从文件还原"), false, Act::Restore);
+        row_rule(p, card, area);
+        y += layout::ROW_H;
+    }
+    // 记录电量历史开关（默认开启，可手动关闭以停止采样与写盘）
+    {
+        let area = row_area(card, y);
+        let ctl = row_label(
+            p,
+            area,
+            crate::ui::feedback::text("记录电量历史", "Record battery history"),
+            Some(crate::ui::feedback::text(
+                "关闭后不再采集新电量采样点、写入历史文件或计算续航估算",
+                "Stop sampling, saving history files, and estimating battery life when off",
+            )),
+            44.0,
+        );
+        let sw = R::new(ctl.x + 4.0, ctl.cy() - 10.0, 40.0, 20.0);
+        p.switch(sw, d.cfg.battery_history_enabled, true);
+        ui.hot(sw, Act::Toggle(Pref::BatteryHistory));
         row_rule(p, card, area);
         y += layout::ROW_H;
     }

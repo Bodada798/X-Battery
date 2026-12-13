@@ -2,4 +2,8 @@
 
 - Added main interface scaling options from 90% to 150% with immediate preview.
 - Added taskbar hide guidance and an auto-hide option for devices without battery readings.
-- Included summaries of all detected devices and recent protocol queries in feedback reports automatically.
+- Added a setting to toggle battery history recording on or off at any time.
+- Reduced background idle I/O and CPU usage while keeping instant device plug-and-play detection.
+- Improved taskbar battery strip alignment with auto-hidden taskbars and removed duplicate ROG SpeedNova 8K receiver cards.
+- Fixed onboard DPI stage switching on Logitech G Pro Wireless and duplicate mouse interfaces on Razer DeathAdder V3 Pro.
+- Included all-device summaries in feedback reports automatically and added RK R75 receiver identification.

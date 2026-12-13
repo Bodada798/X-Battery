@@ -133,17 +133,35 @@ fn kzzi_query() -> [u8; 20] {
     frame
 }
 
-fn kzzi_identity(frame: &[u8]) -> bool {
-    frame.len() == 20 && frame[..11] == [0x13, 5, 1, 0, 0x0a, 2, 0, 0, 0, 0, 0x37]
-        && frame[11..13] == [0, 1] && frame[19] == checksum(&frame[..19])
+/// 仅凭 `13 05 01 00 0A ...` 确认接收器型号但无可靠 `4A` 电量回复的共用 `FA09` 机型。
+fn status_only_receiver_model(frame: &[u8]) -> Option<&'static str> {
+    if frame.len() != 20
+        || frame[..5] != [0x13, 5, 1, 0, 0x0a]
+        || frame[11..13] != [0, 1]
+        || frame[19] != checksum(&frame[..19])
+    {
+        return None;
+    }
+    match frame[5..11] {
+        [2, 0, 0, 0, 0, 0x37] => Some("KZZI K75"),
+        // 依据 #81 实机 raw.jsonl 抓包：RK R75 对 `13 05` 回复此指纹与校验和，但对 `13 4A` 无回复。
+        [3, 0, 0, 0, 0, 0x7f] => Some("RK R75"),
+        _ => None,
+    }
 }
 
-fn kzzi_receiver(target: &Target, frame: &[u8]) -> Option<Snapshot> {
+#[cfg(test)]
+fn kzzi_identity(frame: &[u8]) -> bool {
+    status_only_receiver_model(frame) == Some("KZZI K75")
+}
+
+fn status_only_receiver(target: &Target, frame: &[u8]) -> Option<Snapshot> {
     let i = target.hid().ok()?;
+    let model_name = status_only_receiver_model(frame)?;
     if target.backend != BackendId::Keyboard20 || target.address != 0
-        || model(i) != Some(Model::SharedReceiver) || !kzzi_identity(frame) { return None; }
+        || model(i) != Some(Model::SharedReceiver) { return None; }
     let mut target = target.clone();
-    target.name = format!("KZZI K75 · {}", if crate::i18n::english() { "Receiver" } else { "接收器" });
+    target.name = format!("{model_name} · {}", if crate::i18n::english() { "Receiver" } else { "接收器" });
     target.family = DeviceFamily::Unknown;
     target.verified_identity = true;
     // A status fingerprint proves the receiver model, not a fresh battery or
@@ -151,6 +169,13 @@ fn kzzi_receiver(target: &Target, frame: &[u8]) -> Option<Snapshot> {
     Some(Snapshot { target, battery: None, battery_at: None, battery_unavailable: true,
         connected: false, dpi: Dpi::default(), polling_rate: Default::default(),
         sensor_mode: Default::default() })
+}
+
+#[cfg(test)]
+fn kzzi_receiver(target: &Target, frame: &[u8]) -> Option<Snapshot> {
+    (status_only_receiver_model(frame) == Some("KZZI K75"))
+        .then(|| status_only_receiver(target, frame))
+        .flatten()
 }
 
 fn reply(frame: &[u8], command: u8, length: u8) -> bool {
@@ -430,11 +455,13 @@ impl DeviceBackend for Keyboard20 {
 
         let packet = kzzi_query();
         let started = Instant::now();
-        let identity = device.transact_control_output(&packet, 400, kzzi_identity);
+        let identity = device.transact_control_output(&packet, 400, |frame| {
+            status_only_receiver_model(frame).is_some()
+        });
         trace::record(target.hid()?, BackendId::Keyboard20, "query-kzzi-identity", 0x13, 5,
             packet.len(), identity.as_ref().map_or(0, Vec::len), started,
             if identity.is_some() { trace::Outcome::Ok } else { trace::Outcome::NoReply });
-        if let Some(snapshot) = identity.as_deref().and_then(|frame| kzzi_receiver(target, frame)) {
+        if let Some(snapshot) = identity.as_deref().and_then(|frame| status_only_receiver(target, frame)) {
             return Ok(snapshot);
         }
 
@@ -935,5 +962,23 @@ mod tests {
         assert_eq!(by_battery(&valid, false).unwrap().charging, None);
         assert!(by_battery(&query(0x4a), false).is_none());
         assert!(by_battery(&query(0x4a), true).is_none());
+    }
+
+    #[test]
+    fn rk_r75_identity_fingerprint_names_receiver_without_inventing_battery() {
+        let i = interface();
+        let target = Target::new(BackendId::Keyboard20, &i, 0);
+        // 实机 #81 raw.jsonl 抓包帧：13 05 01 00 0A 03 00 00 00 00 7F 00 01 00 00 00 00 00 00 A6
+        let frame = [0x13, 5, 1, 0, 0x0a, 3, 0, 0, 0, 0, 0x7f, 0, 1, 0, 0, 0, 0, 0, 0, 0xa6];
+        assert_eq!(status_only_receiver_model(&frame), Some("RK R75"));
+        let snap = status_only_receiver(&target, &frame).unwrap();
+        assert!(snap.target.name.starts_with("RK R75 · "));
+        assert!(snap.target.verified_identity);
+        assert!(snap.battery.is_none());
+        assert!(snap.battery_unavailable);
+        assert!(!snap.connected);
+        let mut bad_crc = frame;
+        bad_crc[19] ^= 1;
+        assert!(status_only_receiver(&target, &bad_crc).is_none());
     }
 }
