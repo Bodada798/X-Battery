@@ -48,6 +48,9 @@ fn proven(api: &HidApi, i: &HidInterface) -> bool {
         .is_some_and(|d| d.feature_reports(i, LENGTH, &[0x11, 0x12], &[0x11, 0x12, 0x14])
             && (!a7_receiver(i) || d.feature_byte_report(i, 0x11, 21)))
 }
+pub(super) fn handles_a7_pro(api: &HidApi, i: &HidInterface) -> bool {
+    a7_receiver(i) && proven(api, i)
+}
 fn candidate(i: &HidInterface) -> Target {
     let mut t = Target::new(BackendId::MchoseMouse, i, 0);
     t.family = DeviceFamily::Mouse;

@@ -16,7 +16,7 @@ The optional system XInput 1.4 `XInputGetCapabilitiesEx` (ordinal 108) supplies 
 
 ## MCHOSE A7 Pro
 
-[M HUB](https://www.mchose.com.cn/assets/main-BJ5gWLeC.js) (SHA-256 `3338ecadb4c8b976876b224df313b3209dafcb0d42c99f7a6c1e7ce2d3fbbbc3`) lists mouse PID 16 and receivers 4129/4128. The new path is restricted to `5253:1021 / MCHOSE A7 Pro / MI_02 Col02 / FF01:0001 / 65/65/65` with 21-byte Feature 11. It excludes FF0B firmware and uses the inverted `readCommandEntrance` format. Verify link `03` before and after two matching `06` replies, each independently requested with a 120 ms wait. Require downstream `5253:0010`; no settings queries or writes.
+[M HUB](https://www.mchose.com.cn/assets/main-BJ5gWLeC.js) (SHA-256 `3338ecadb4c8b976876b224df313b3209dafcb0d42c99f7a6c1e7ce2d3fbbbc3`) lists mouse PID 16 and receivers 4129/4128. The new path is restricted to `5253:1021 / MCHOSE A7 Pro / MI_02 Col02 / FF01:0001 / 65/65/65` with 21-byte Feature 11. It excludes FF0B firmware and uses the inverted `readCommandEntrance` format. Verify link `03` before and after two matching `06` replies, each independently requested with a 120 ms wait. Require downstream `5253:0010`; no settings queries or writes. Only the proven interface uses the dedicated backend; other variants retain the generic 1.5.25 read-only path.
 
 On 2026-12-13, hardware reply `11 F9 AC AD EF FF FA FB F8 FB F6 BD FF BD FF FF FF FF FF FF FF` decoded to firmware 5.4.7.4, flags `09`, 66%, not charging. `mchose_mouse.rs` replays the observations and synthetic mismatches. Other firmware, charging transitions and sleep/wake remain untested.
 

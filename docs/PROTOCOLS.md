@@ -16,7 +16,7 @@
 
 ## MCHOSE A7 Pro
 
-[M HUB 脚本](https://www.mchose.com.cn/assets/main-BJ5gWLeC.js)（SHA-256 `3338ecadb4c8b976876b224df313b3209dafcb0d42c99f7a6c1e7ce2d3fbbbc3`）的型号表列出本体 PID 16 和接收器 4129、4128。只扩展实测的 `5253:1021 / MCHOSE A7 Pro / MI_02 Col02 / FF01:0001 / 65/65/65`，Feature 11 须为 21 字节。排除 FF0B 固件集合。按 `readCommandEntrance` 取反，`03` 前后核对配对与连接，`06` 每次重发后等待 120 ms，须连续两份有效状态一致且本体为 `5253:0010`。不调用配置读取或写入。
+[M HUB 脚本](https://www.mchose.com.cn/assets/main-BJ5gWLeC.js)（SHA-256 `3338ecadb4c8b976876b224df313b3209dafcb0d42c99f7a6c1e7ce2d3fbbbc3`）的型号表列出本体 PID 16 和接收器 4129、4128。只扩展实测的 `5253:1021 / MCHOSE A7 Pro / MI_02 Col02 / FF01:0001 / 65/65/65`，Feature 11 须为 21 字节。排除 FF0B 固件集合。按 `readCommandEntrance` 取反，`03` 前后核对配对与连接，`06` 每次重发后等待 120 ms，须连续两份有效状态一致且本体为 `5253:0010`。不调用配置读取或写入。命中上述实测接口并通过报告校验时，由专用后端独占查询；其他变体保留 1.5.25 的通用只读路径。
 
 2026-12-13 实机 `11 F9 AC AD EF FF FA FB F8 FB F6 BD FF BD FF FF FF FF FF FF FF` 解出固件 5.4.7.4、连接标志 `09`、66%、未充电。实帧及模拟错型号、误匹配测试见 `mchose_mouse.rs`；其余固件、充电变化及休眠唤醒待验证。
 
@@ -33,6 +33,13 @@
 接收器在场时，首次失败、忙碌或休眠可在下次刷新重试，自动重试间隔上限 10 秒。仅其他有效型号 ID 退避 300 秒。正常查询按开始时间间隔至少 60 秒，其间复用原采样时间，120 秒后过期。按接口路径和序列号隔离，拔出后清理。
 
 2026-12-13：一台 N1 通过 Windows 2.4G 接收器实测。命令行先后读到 73% 和 72%，修复后图形程序在启动当秒记录 72%，同次命令行读数一致。休眠重试、传输失败及两个型号 ID 的测试使用合成帧。未分别验收两种固件、真实零电量、充电变化、休眠唤醒及与官方驱动共存。
+
+## 1.5.25：上游已证实设备接入与 V9 PRO 兼容加固（#58 / #86 / #87 / #94）
+
+- **MCHOSE A7 Pro 接收器 `5253:1021`（#58）**：协议事实依据 [BatteryHub `7295aaab8aefa655caa8b247e2269fdd315baeff`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/7295aaab8aefa655caa8b247e2269fdd315baeff) 的 `src/drivers/mchose.rs`（GPL-3.0-or-later）与 [BrimDeck `ab23070250955c2282cf473e4fb6257d8b13561e`](https://github.com/MoFeng2223/BrimDeck/blob/ab23070250955c2282cf473e4fb6257d8b13561e/src/BrimDeck.Core/DeviceProtocols.cs)（Apache-2.0，明确记录 `5253:1021` 为 MCHOSE A7 2.4G 接收器），复用现有只读反码 Feature 路径（`src/backends/mchose_readonly.rs`）。限定 `5253:1021 / FF01:0001 / feature_len=65`，逐报告证明 `0x12/65` 与 `0x11/21` 后仅发只读状态查询 `06`（反码 `F9`），校验反码 VID 为 `5253/3837`、非零/非 `FFFF` 型号与 `1..=100` 电量；不开放 DPI/回报率写入，与 `mchose_mouse.rs`（`5253:1020/1011`）互斥。
+- **PMO / WOBKEY WAVE 75 2.4G 接收器 `36B0:3002`（#86）**：协议事实依据 BatteryHub 同一固定提交 `7295aaab8aefa655caa8b247e2269fdd315baeff` 的 `src/drivers/via_dongle.rs`（原 BatteryHub #343 于 PMO Wave 75 RGB 上实测逆向）。在现有 `src/backends/wireless_keyboards.rs`（`36B0:3002 / MI_01 / FF60:0061 / 33/33/0`、双向唯一 Report 0）白名单中新增精确产品名 `WAVE75-2.4G` / `WAVE 75` 变体，默认优先走 PMO `AA 10 -> AA 30 -> AA 11` 会话读取并保留 VIA `08 00 07` 回退，未放开未知产品名的 `36B0:3002` 设备；充电状态保持未知。
+- **ATK Z87 Dongle `373B:1012`（#87）**：协议事实依据 BatteryHub `7295aaab8aefa655caa8b247e2269fdd315baeff` 的 `src/drivers/evision.rs`（`OTHERS` 收录 `(0x373B, 0x1012, "ATK Z87", Keyboard, 0x06)`，交叉引用 `open-battery` 硬件验证）与 BrimDeck `ab23070250955c2282cf473e4fb6257d8b13561e` 实机捕获的 92% 回复 `04 00 00 1A 06 00 00 00 5C ...`。接入 `src/backends/vgn_keyboard.rs`（精确 `373B:1012 / FF1C:0092 / 64/64/0` 且描述符证明双向唯一 Report `04`），复用只读 `04 00 00 1A 06` 查询与休眠/回显过滤；充电状态保持未知。
+- **MCHOSE V9 PRO `291D:385D` 描述符与固件版本解析加固（#58 / #94）**：`src/backends/headset.rs` 对 `MchoseV9Pro` 的 `FF90` 主集合与 `FF82` 备选集合补充 `HidP_InitializeReportForID` 双向 `0x55/64` 报告证明（兼容拆分为多段值能力的 C-Media 描述符），并令 `receiver_version()` 拒绝全零占位（`AA 01 00 00 00 00`）与非十进制位字节，避免将未就绪响应永久缓存为 `< 0008` 固件而阻断后续电量查询。以上改动均已补齐单元测试，实机复测仍待对应反馈者验收。
 
 ## 1.5.23：AirPods BLE 电量、雷柏 `24AE:1205` 与黑吉蛇 S1-V2 配置读取
 

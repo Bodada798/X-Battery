@@ -8,7 +8,7 @@ pub struct MchoseReadonly;
 const UNAVAILABLE: &str = "设备暂未响应，请唤醒或检查连接后重试";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Protocol { LegacyA5, Realtek, A5V2, Ultra }
+enum Protocol { LegacyA5, Realtek, Mchose5253, A5V2, Ultra }
 
 // The first A5 Ultra shares a receiver PID with A5 V2, but returns a different
 // status identity. Keep the existing notification-gated A5 V2 path disjoint.
@@ -43,6 +43,7 @@ fn protocol(i: &HidInterface) -> Option<Protocol> {
         _ if ax5_receiver(i) => Some(Protocol::LegacyA5),
         _ if i.usage_page != 0xff01 || i.usage != 1 => None,
         (0x3837, 0x1001 | 0x100a | 0x1012) => Some(Protocol::Realtek),
+        (0x5253, 0x1021) => Some(Protocol::Mchose5253),
         (0x41e4, 0x1101 | 0x1102) => Some(Protocol::A5V2),
         _ if first_a5_ultra(i) => Some(Protocol::Ultra),
         (0x0bda, 0x4762) if matches!(i.product.trim().to_ascii_lowercase().as_str(),
@@ -65,13 +66,15 @@ fn reports_with(p: Protocol, mut proven: impl FnMut(u8, u16) -> bool) -> Vec<(u8
     let reports: &[(u8, u16)] = match p {
         Protocol::LegacyA5 => &[(0, 65)],
         Protocol::Ultra => &[(0x11, 21)],
-        Protocol::Realtek | Protocol::A5V2 => &[(0x12, 65), (0x11, 21)],
+        Protocol::Realtek | Protocol::Mchose5253 | Protocol::A5V2 => &[(0x12, 65), (0x11, 21)],
     };
     reports.iter().copied().filter(|&(id, length)| proven(id, length)).collect()
 }
 
 fn reports(api: &HidApi, i: &HidInterface) -> Vec<(u8, u16)> {
-    if !control(i) { return Vec::new(); }
+    // The measured A7 Pro has a dedicated link/identity check. Keep the
+    // generic 5253 fallback for the other receiver/descriptor variants.
+    if !control(i) || mchose_mouse::handles_a7_pro(api, i) { return Vec::new(); }
     let Some(d) = descriptor::Descriptor::open(api, i) else { return Vec::new(); };
     reports_with(protocol(i).unwrap(), |id, length| d.feature_byte_report(i, id, length))
 }
@@ -114,6 +117,7 @@ fn battery(p: Protocol, report: u8, frame: &[u8]) -> Option<Battery> {
             Protocol::Ultra => matches!(vid, 0x0001 | 0x0bda) && model == 0x4762,
             Protocol::A5V2 => matches!(vid, 0x41e4 | 0x3837) && matches!(model, 0x1101 | 0x1102 | 0x100c),
             Protocol::Realtek => matches!(vid, 0x41e4 | 0x3837) && !matches!(model, 0 | 0xffff),
+            Protocol::Mchose5253 => matches!(vid, 0x5253 | 0x3837) && !matches!(model, 0 | 0xffff),
             Protocol::LegacyA5 => false,
         };
         if !identity { return None; }
@@ -339,7 +343,8 @@ mod tests {
             (0x2023, 0xf015, "", Protocol::LegacyA5), (0x2023, 0xf018, "", Protocol::LegacyA5),
             (0x2023, 0xf017, "", Protocol::LegacyA5), (0x2023, 0xf019, "", Protocol::LegacyA5),
             (0x3837, 0x1001, "", Protocol::Realtek), (0x3837, 0x100a, "", Protocol::Realtek),
-            (0x3837, 0x1012, "", Protocol::Realtek), (0x41e4, 0x1101, "", Protocol::A5V2),
+            (0x3837, 0x1012, "", Protocol::Realtek), (0x5253, 0x1021, "MCHOSE A7 Pro", Protocol::Mchose5253),
+            (0x41e4, 0x1101, "", Protocol::A5V2),
             (0x41e4, 0x1102, "", Protocol::A5V2), (0x0bda, 0x4762, "A5 Ultra", Protocol::Ultra),
             (0x0bda, 0x4762, "MCHOSE A5 Ultra", Protocol::Ultra),
             (0x0bda, 0x4762, "g3 mouse 8k", Protocol::Ultra), (0x3837, 0x100c, "A5 Ultra", Protocol::Ultra)] {
@@ -395,6 +400,7 @@ mod tests {
     #[test]
     fn inverted_families_require_their_own_status_identity_and_complete_fields() {
         for (p, vid, model) in [(Protocol::Realtek, 0x3837, 0x1001),
+            (Protocol::Mchose5253, 0x5253, 0x1021), (Protocol::Mchose5253, 0x3837, 0x4018),
             (Protocol::A5V2, 0x41e4, 0x1101), (Protocol::Ultra, 0x0bda, 0x4762)] {
             let valid = inverted(0x11, vid, model, 72, 1);
             assert_eq!(battery(p, 0x11, &valid).unwrap().charging, Some(true));
@@ -410,6 +416,12 @@ mod tests {
         assert_eq!(battery(Protocol::Ultra, 0x11, &captured).unwrap().percent, Some(85));
         assert!(battery(Protocol::A5V2, 0x11, &captured).is_none());
         assert!(battery(Protocol::Ultra, 0x12, &inverted(0x12, 0x0bda, 0x4762, 60, 0)).is_none());
+        // 5253:1021（#58 MCHOSE A7 Pro）同时兼容 Report 12 与 Report 11，拒绝其它厂商 VID 与全零休眠帧。
+        let a7_12 = inverted(0x12, 0x5253, 0x1021, 76, 0);
+        assert_eq!(battery(Protocol::Mchose5253, 0x12, &a7_12).unwrap().percent, Some(76));
+        assert_eq!(battery(Protocol::Mchose5253, 0x12, &a7_12).unwrap().charging, Some(false));
+        assert!(battery(Protocol::Mchose5253, 0x12, &inverted(0x12, 0x41e4, 0x1021, 76, 0)).is_none());
+        assert_eq!(target(&interface(0x5253, 0x1021, "MCHOSE A7 Pro", "one")).name, "MCHOSE A7 Pro");
     }
 
     struct Mock {
