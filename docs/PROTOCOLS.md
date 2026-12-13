@@ -2,6 +2,12 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
+## XINMENG M75
+
+依据 M75 keyboard Driver Beta 1.0.0.0 的 `DeviceDriver.exe`（SHA-256 `ff19aa79cde50dd9121875f044752ee53bfe0eba3a4adbe687d2caabbb62d85b`，电量轮询 `0x435EB0`、设备发现 `0x450360`）与 2026-12-13 实机通信。`config.xml` 列出的有线本体是 `0C45:8006`，无线为 `05AC:024F`。实际接收器是 `0C45:FEFE / 2.4G Dongle / bcdDevice 0138 / MI_03`，无 Col 后缀，`FF60:0061 / 33/33/0`，双向唯一无编号 32 字节数组。仅该组合选择 M75 协议；不对 FF59、键盘输入集合、USB 本体或配置中的其他接收器发新命令。
+
+同一接收器加锁后先发 `00 20 01`，有效才发 `00 02`；两条均补零，Windows byte32 分别为 `21`、`02`。去掉零 Report ID 后校验 32 字节、前三字节、非原样回显和 byte31 累加和。电量取 `20 01 00` 回复的 byte3（1–100），身份回复 byte7–10 必须为 `45 0C 06 80`，对应下游 `0C45:8006`。实测 100% 和 99%；测试回放完整 99% 回复，身份使用实测前缀与合成尾部。0% 无法排除回显，充电、休眠及其他固件待验证。
+
 ## Flydigi Vader 5 Pro
 
 依据[飞智空间站](https://space_station.flydigi.com/) `index-CxBzM9Iw.js`（SHA-256 `14addd46cd44c393cb0ed18dd49fb57835a9c919ebaf6fd5cafc44aea3d3c627`）、GPA6 核心库（SHA-256 `b0f085958776b470ef2db611fe5cfb570f1da6171ee519c42f5fcb9ad4774cae`）及本机 2026-12-13 实测。限 `37D7:2401 / Flydigi Vader 5 Pro / MI_02 / FFA0:0001 / 33/33/0`，要求双向唯一无编号字节数组。只发 GET_INFO `00 5A A5 01 02 03` 补零至 33 字节。Windows 回复含零 ID，前缀 `00 5A A5 01 01 00 82 01`，byte32 须为 byte3 至 31 累加和的低八位。byte12 高四位 0/1 为未充电/充电，低四位 0–10 显示近似百分比。实测 `0A`；测试省略设备地址并重新生成校验和，属合成帧。充电切换、休眠和其他模式待实测。

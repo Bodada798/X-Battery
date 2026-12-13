@@ -1,5 +1,5 @@
-//! Read-only device-info page for the original EWEADN X87 wireless keyboard.
-//! Shared USB identity is accepted only with the HFD manufacturer/product pair.
+//! The X87 and M75 can expose the same generic receiver. Discover it once;
+//! select one protocol and require downstream identity before naming the keyboard.
 use super::*;
 use crate::hid::HidDevice;
 use std::time::Instant;
@@ -7,6 +7,7 @@ use std::time::Instant;
 pub struct EweadnX87;
 
 const PRODUCT: &str = "2.4G Dongle";
+const M75_RELEASE: u16 = 0x0138;
 const TIMEOUT_MS: u32 = 600;
 const UNAVAILABLE: &str = "设备暂未响应，请唤醒或检查连接后重试";
 
@@ -31,13 +32,29 @@ fn candidates(interfaces: &[HidInterface]) -> Vec<&HidInterface> {
     ).count() == 1).collect()
 }
 
-fn proven(api: &HidApi, i: &HidInterface) -> bool {
-    control(i) && descriptor::Descriptor::open(api, i)
-        .is_some_and(|d| d.only_reports(i, 0, i.input_len, 0, i.output_len))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Protocol { Hfd, Sonix }
+
+fn protocol(api: &HidApi, i: &HidInterface) -> Option<Protocol> {
+    if !control(i) { return None; }
+    let d = descriptor::Descriptor::open(api, i)?;
+    if !d.only_reports(i, 0, i.input_len, 0, i.output_len) { return None; }
+    route_with(i, || d.device_version(i), || d.single_input_output_byte_report_ids(i, 33, 33))
+}
+
+fn route_with(i: &HidInterface, release: impl FnOnce() -> Option<u16>,
+    reports: impl FnOnce() -> Option<(u8, u8)>) -> Option<Protocol> {
+    // The tested SONiX radio exposes MI_03 as a single collection with no ColXX.
+    if i.input_len != 33 || i.feature_len != 0 || i.path.split('#').nth(1)
+        .is_none_or(|hardware| !hardware.eq_ignore_ascii_case("vid_0c45&pid_fefe&mi_03"))
+        || release()? != M75_RELEASE {
+        return Some(Protocol::Hfd);
+    }
+    (reports() == Some((0, 0))).then_some(Protocol::Sonix)
 }
 
 fn target(i: &HidInterface) -> Target {
-    // Discovery has not established that this generic receiver is an X87 yet.
+    // Neither model can be inferred from the receiver's generic product string.
     let mut t = Target::new(BackendId::EweadnX87, i, 0);
     t.family = DeviceFamily::Keyboard;
     t
@@ -59,38 +76,105 @@ fn percent(r: &[u8], report_bytes: u16) -> Option<u8> {
     Some(r[25])
 }
 
-fn read_with(t: &Target, exchange: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Result<Snapshot, String> {
-    let i = t.hid()?;
-    if t.backend != BackendId::EweadnX87 || !control(i) { return Err(UNAVAILABLE.into()); }
-    let response = exchange(&request(i.output_len)).ok_or(UNAVAILABLE)?;
-    let value = percent(&response, i.input_len).ok_or(UNAVAILABLE)?;
+fn sample(i: &HidInterface, name: &str, value: u8, measured: Instant) -> Snapshot {
     let mut target = target(i);
-    target.name = "EWEADN X87".into();
+    target.name = name.into();
     target.verified_identity = true;
-    Ok(Snapshot {
+    Snapshot {
         target,
         battery: Some(Battery { percent: Some(value), estimated_percent: None,
             charging: None, voltage_mv: None, approximate: false, level: None }),
-        battery_at: Some(Instant::now()),
+        battery_at: Some(measured),
         battery_unavailable: false,
         connected: true,
         dpi: Dpi::default(),
         polling_rate: Default::default(),
         sensor_mode: Default::default(),
-    })
+    }
+}
+
+fn read_with(t: &Target, exchange: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Result<Snapshot, String> {
+    let i = t.hid()?;
+    if t.backend != BackendId::EweadnX87 || !control(i) { return Err(UNAVAILABLE.into()); }
+    let response = exchange(&request(i.output_len)).ok_or(UNAVAILABLE)?;
+    let value = percent(&response, i.input_len).ok_or(UNAVAILABLE)?;
+    Ok(sample(i, "EWEADN X87", value, Instant::now()))
+}
+
+// DeviceDriver.exe 0x435EB0 reads battery; 0x450360 checks the radio link.
+// Only these two fixed, read-only requests are permitted on the M75 channel.
+const fn sonix_request(command: u8, operation: u8) -> [u8; 33] {
+    let mut frame = [0; 33];
+    frame[1] = command;
+    frame[2] = operation;
+    frame[32] = command.wrapping_add(operation);
+    frame
+}
+
+const M75_BATTERY: [u8; 33] = sonix_request(0x20, 1);
+const M75_IDENTITY: [u8; 33] = sonix_request(2, 0);
+
+fn m75_reply(frame: &[u8], request: &[u8; 33]) -> bool {
+    if frame.len() != 32 || frame[..3] != request[1..4] || frame == &request[1..]
+        || frame[31] != frame[..31].iter().fold(0u8, |sum, b| sum.wrapping_add(*b)) { return false; }
+    match *request {
+        M75_BATTERY => (1..=100).contains(&frame[3]),
+        M75_IDENTITY => frame[7..11] == [0x45, 0x0c, 0x06, 0x80],
+        _ => false,
+    }
+}
+
+fn m75_read(i: &HidInterface, mut exchange: impl FnMut(&[u8; 33]) -> Option<Vec<u8>>)
+    -> Result<Snapshot, String> {
+    let frame = exchange(&M75_BATTERY).ok_or(UNAVAILABLE)?;
+    let measured = Instant::now();
+    if !m75_reply(&frame, &M75_BATTERY) { return Err(UNAVAILABLE.into()); }
+    let id = exchange(&M75_IDENTITY).ok_or(UNAVAILABLE)?;
+    // 20 01 is used by several keyboards. Only this radio's device-info
+    // response contains the paired M75's wired VID/PID (little endian).
+    if !m75_reply(&id, &M75_IDENTITY) { return Err(UNAVAILABLE.into()); }
+    let mut result = sample(i, "XINMENG M75", frame[3], measured);
+    result.target.key = crate::device::stable_key(&format!("{}:m75", result.target.key));
+    Ok(result)
 }
 
 impl DeviceBackend for EweadnX87 {
     fn discover(&self, api: &HidApi, interfaces: &[HidInterface]) -> Result<Vec<Target>, String> {
-        Ok(candidates(interfaces).into_iter().filter(|i| proven(api, i)).map(target).collect())
+        Ok(candidates(interfaces).into_iter().filter(|i| protocol(api, i).is_some()).map(target).collect())
     }
 
     fn read(&self, api: &HidApi, t: &Target, _: bool) -> Result<Snapshot, String> {
         let i = t.hid()?;
-        if t.backend != BackendId::EweadnX87 || !proven(api, i) { return Err(UNAVAILABLE.into()); }
+        if t.backend != BackendId::EweadnX87 || t.address != 0 || !control(i) || t.key != target(i).key {
+            return Err(UNAVAILABLE.into());
+        }
         let lock = channel::lock(&channel::collection_group(i));
         let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        let interfaces = enumeration::scan(api)?.interfaces;
+        let i = candidates(&interfaces).into_iter().find(|current|
+            current.path.eq_ignore_ascii_case(&i.path) && current.serial == i.serial
+                && current.input_len == i.input_len && current.feature_len == i.feature_len)
+            .ok_or(UNAVAILABLE)?;
+        let route = protocol(api, i).ok_or(UNAVAILABLE)?;
         let mut device = HidDevice::open(i)?;
+        if route == Protocol::Sonix {
+            return m75_read(i, |packet| {
+                let started = Instant::now();
+                let mut remaining = 32;
+                let reply = device.transact_with_input_report(packet, 0, TIMEOUT_MS, |r| {
+                    remaining -= 1;
+                    r.starts_with(&packet[1..4]) || remaining == 0
+                });
+                let operation = if packet[1] == 2 { "query-identity" } else { "query-battery" };
+                trace::record(i, t.backend, operation, 0, packet[1], packet.len(),
+                    reply.as_ref().map_or(0, Vec::len), started, match reply.as_deref() {
+                        Some(r) if m75_reply(r, packet) => trace::Outcome::Ok,
+                        Some(_) => trace::Outcome::InvalidData,
+                        None => trace::Outcome::NoReply,
+                    });
+                reply
+            });
+        }
         read_with(t, |request| {
             let started = Instant::now();
             let mut remaining = 32;
@@ -129,6 +213,91 @@ mod tests {
         r[..8].copy_from_slice(&[0x55, 0x10, 0x18, 0, 0, 0, 1, 0]);
         r[20..26].copy_from_slice(&[2, 0, 5, 0, 2, level]);
         r
+    }
+
+    fn m75_interface() -> HidInterface {
+        let mut i = interface("m75", 33);
+        i.path = r"\\?\hid#VID_0C45&PID_FEFE&MI_03#8&m75&0000#{hid}".into();
+        i
+    }
+
+    #[test]
+    fn m75_requires_its_radio_revision_and_exact_byte_reports() {
+        let i = m75_interface();
+        assert!(control(&i));
+        assert_eq!(route_with(&i, || Some(0x138), || Some((0, 0))), Some(Protocol::Sonix));
+        assert_eq!(route_with(&i, || Some(0x139), || panic!()), Some(Protocol::Hfd));
+        assert_eq!(route_with(&i, || None, || panic!()), None);
+        for reports in [None, Some((0, 1)), Some((1, 0))] {
+            assert_eq!(route_with(&i, || Some(0x138), || reports), None);
+        }
+        for i in [interface("x87", 33), interface("x87", 65)] {
+            assert_eq!(route_with(&i, || panic!(), || panic!()), Some(Protocol::Hfd));
+        }
+        let mut other = i.clone();
+        other.path = other.path.replace("mi_03", "mi_04").replace("MI_03", "MI_04");
+        other.usage_page = 0xff59;
+        assert!(!control(&other));
+        assert_eq!(candidates(&[i.clone(), other]).len(), 1);
+    }
+
+    // Complete 99% payload observed on the M75 receiver (2026-12-13). The
+    // identity fixture preserves only its observed prefix; tail and sum are synthetic.
+    const M75_99: [u8; 32] = [0x20, 1, 0, 0x63, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x84];
+
+    fn synthetic_identity(pid: u16) -> Vec<u8> {
+        let mut id = vec![0u8; 32];
+        id[..12].copy_from_slice(&[2, 0, 0, 0x40, 0, 0x30, 0, 0x45, 0x0c, 6, 0x80, 0x13]);
+        id[9..11].copy_from_slice(&pid.to_le_bytes());
+        id[31] = id[..31].iter().fold(0u8, |sum, b| sum.wrapping_add(*b));
+        id
+    }
+
+    #[test]
+    fn m75_validates_the_paired_keyboard_each_time_before_publishing() {
+        let i = m75_interface();
+        let mut sent = Vec::new();
+        let sample = m75_read(&i, |p| {
+            sent.push(*p);
+            Some(if sent.len() == 1 { M75_99.to_vec() } else { synthetic_identity(0x8006) })
+        }).unwrap();
+        assert_eq!(sent.len(), 2);
+        for (p, header, sum) in [(&sent[0], [0, 0x20, 1], 0x21), (&sent[1], [0, 2, 0], 2)] {
+            assert_eq!(p[..3], header);
+            assert!(p[3..32].iter().all(|&b| b == 0));
+            assert_eq!(p[32], sum);
+        }
+        assert_eq!(sample.target.name, "XINMENG M75");
+        assert!(sample.target.verified_identity && sample.connected && sample.battery_at.is_some());
+        assert_eq!(sample.target.family, DeviceFamily::Keyboard);
+        let battery = sample.battery.unwrap();
+        assert_eq!((battery.percent, battery.charging), (Some(99), None));
+        for id in [None, Some(synthetic_identity(0x800a)), Some(M75_IDENTITY[1..].to_vec()),
+            Some(synthetic_identity(0x8006)[..31].to_vec())] {
+            let mut replies = [Some(M75_99.to_vec()), id].into_iter();
+            assert!(m75_read(&i, |_| replies.next().unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn m75_does_not_query_identity_after_invalid_status_or_a_timeout() {
+        let i = m75_interface();
+        for level in [0u8, 1, 99, 100, 101, 255] {
+            let mut r = M75_99;
+            r[3] = level;
+            r[31] = level.wrapping_add(0x21);
+            assert_eq!(m75_reply(&r, &M75_BATTERY), (1..=100).contains(&level));
+        }
+        let mut bad = M75_99;
+        bad[31] ^= 1;
+        for reply in [None, Some(M75_BATTERY[1..].to_vec()), Some(bad.to_vec()),
+            Some(response(33, 85)), Some(M75_99[..31].to_vec()), Some(synthetic_identity(0x8006))] {
+            assert!(m75_read(&i, |p| {
+                assert_eq!(p, &M75_BATTERY);
+                reply.clone()
+            }).is_err());
+        }
     }
 
     #[test]

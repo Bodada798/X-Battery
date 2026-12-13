@@ -2,6 +2,10 @@
 
 [简体中文](COMPATIBILITY.md)
 
+## XINMENG M75
+
+Observed 99% and 100% via the `0C45:FEFE` 2.4 GHz receiver (revision `0138`). The paired keyboard is identified as `XINMENG M75`. Charging is unknown. This path excludes USB wired, Bluetooth and other receiver revisions. Shared discovery with X87 yields one card. See [protocol details](PROTOCOLS.en.md#xinmeng-m75).
+
 ## Flydigi Vader 5 Pro
 
 The `37D7:2401` receiver reports levels 0–10 in approximate 10% steps. One controller returned level 10 (≈100%), not charging. XInput reported wired, which does not imply a full battery. A valid HID reading hides a uniquely matching empty XInput row without merging histories. See [protocol details](PROTOCOLS.en.md#flydigi-vader-5-pro).

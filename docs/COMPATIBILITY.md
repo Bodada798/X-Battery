@@ -2,6 +2,10 @@
 
 [English](COMPATIBILITY.en.md)
 
+## 新盟 M75
+
+实测 `0C45:FEFE` 2.4G 接收器（版本 `0138`）能读取 99% 和 100%，并识别为 `XINMENG M75`。充电状态未知。此路径不支持 USB 有线、蓝牙及其他接收器版本。与 X87 共用接收器识别入口，只显示一张设备卡。见[协议说明](PROTOCOLS.md#xinmeng-m75)。
+
 ## 飞智黑武士 5 Pro
 
 `Flydigi Vader 5 Pro` 接收器 `37D7:2401` 的专用接口提供 0–10 档电量，每档约 10%。实测 10 档（≈100%）、未充电。Windows 的 XInput 在此模式报告有线，不能据此推断满电。若系统报告的型号唯一匹配且专用读数有效，界面隐藏无电量的 XInput 重复卡片；不会合并历史。见[协议说明](PROTOCOLS.md#flydigi-vader-5-pro)。

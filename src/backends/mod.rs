@@ -283,7 +283,7 @@ impl BackendId {
             Self::EweadnS9 => "EWEADN S9",
             Self::EweadnS9Pro => "EWEADN S9 PRO 8K",
             Self::EweadnX23 => "EWEADN X23 Pro",
-            Self::EweadnX87 => "EWEADN X87 keyboard",
+            Self::EweadnX87 => "EWEADN X87 / XINMENG M75 keyboard",
             Self::Dareu => "DAREU Jm",
             Self::DareuEm901 => "DAREU EM901 / CM610 Pro",
             Self::EightBitDo => "8BitDo Pro 3",
@@ -530,6 +530,7 @@ impl Target {
         let key_prefix = match backend {
             BackendId::VgnDragonfly3 => "VGN Dragonfly3 SE",
             BackendId::Flydigi => "Flydigi APEX5",
+            BackendId::EweadnX87 => "EWEADN X87 keyboard",
             BackendId::Nova => "Arctis Nova",
             BackendId::HyperX => "HyperX Alpha 2",
             BackendId::EndgameWe => "Read-only protocol table",
@@ -1229,6 +1230,7 @@ mod tests {
             (BackendId::Nova, "Arctis Nova"),
             (BackendId::VgnDragonfly3, "VGN Dragonfly3 SE"),
             (BackendId::Flydigi, "Flydigi APEX5"),
+            (BackendId::EweadnX87, "EWEADN X87 keyboard"),
             (BackendId::HyperX, "HyperX Alpha 2"),
         ] {
             let mut target = reading(backend).target;

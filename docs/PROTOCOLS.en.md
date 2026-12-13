@@ -2,6 +2,12 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## XINMENG M75
+
+Sources: M75 keyboard Driver Beta 1.0.0.0 `DeviceDriver.exe` (SHA-256 `ff19aa79cde50dd9121875f044752ee53bfe0eba3a4adbe687d2caabbb62d85b`, battery `0x435EB0`, discovery `0x450360`) and hardware on 2026-12-13. Its `config.xml` lists `0C45:8006` wired and `05AC:024F` wireless. The actual receiver is `0C45:FEFE / 2.4G Dongle / bcdDevice 0138 / MI_03` without a Col suffix, `FF60:0061 / 33/33/0`, one unnumbered 32-byte array each way. Only this combination selects the M75 protocol. No new commands target FF59, keyboard inputs, the wired body or other catalog receivers.
+
+Under the receiver lock, send `00 20 01` followed by `00 02` only after a valid level. Zero-pad and set Windows byte32 to `21` and `02` respectively. Strip the zero report ID, require 32 bytes, matching first three bytes and byte31 additive checksum, and reject exact echoes. Battery is byte3 (1–100) of `20 01 00`; require identity bytes 7–10 `45 0C 06 80` for paired `0C45:8006`. Observed 100% and 99%. Tests replay the full 99% reply and reconstruct identity from its observed prefix. Zero can equal an echo; charging, sleep and other firmware remain unverified.
+
 ## Flydigi Vader 5 Pro
 
 Sources: [Flydigi Space Station](https://space_station.flydigi.com/) `index-CxBzM9Iw.js` (SHA-256 `14addd46cd44c393cb0ed18dd49fb57835a9c919ebaf6fd5cafc44aea3d3c627`), GPA6 core (SHA-256 `b0f085958776b470ef2db611fe5cfb570f1da6171ee519c42f5fcb9ad4774cae`) and hardware on 2026-12-13. Require `37D7:2401 / Flydigi Vader 5 Pro / MI_02 / FFA0:0001 / 33/33/0` with one unnumbered byte array each way. Send only GET_INFO `00 5A A5 01 02 03`, padded to 33 bytes. Require a 33-byte Windows reply starting `00 5A A5 01 01 00 82 01`, with byte32 equal to the low byte of the sum of bytes 3–31. Byte12 high nibble 0/1 indicates not charging/charging, low nibble 0–10 gives approximate tenths. Observed `0A`; synthetic tests omit the address and recalculate the checksum. Charging transitions, sleep and other modes remain unverified.
