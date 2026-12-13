@@ -2,6 +2,13 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
+## 1.5.25：上游已证实设备接入与 V9 PRO 兼容加固（#58 / #86 / #87 / #94）
+
+- **MCHOSE A7 Pro 接收器 `5253:1021`（#58）**：协议事实依据 [BatteryHub `7295aaab8aefa655caa8b247e2269fdd315baeff`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/7295aaab8aefa655caa8b247e2269fdd315baeff) 的 `src/drivers/mchose.rs`（GPL-3.0-or-later）与 [BrimDeck `ab23070250955c2282cf473e4fb6257d8b13561e`](https://github.com/MoFeng2223/BrimDeck/blob/ab23070250955c2282cf473e4fb6257d8b13561e/src/BrimDeck.Core/DeviceProtocols.cs)（Apache-2.0，明确记录 `5253:1021` 为 MCHOSE A7 2.4G 接收器），复用现有只读反码 Feature 路径（`src/backends/mchose_readonly.rs`）。限定 `5253:1021 / FF01:0001 / feature_len=65`，逐报告证明 `0x12/65` 与 `0x11/21` 后仅发只读状态查询 `06`（反码 `F9`），校验反码 VID 为 `5253/3837`、非零/非 `FFFF` 型号与 `1..=100` 电量；不开放 DPI/回报率写入，与 `mchose_mouse.rs`（`5253:1020/1011`）互斥。
+- **PMO / WOBKEY WAVE 75 2.4G 接收器 `36B0:3002`（#86）**：协议事实依据 BatteryHub 同一固定提交 `7295aaab8aefa655caa8b247e2269fdd315baeff` 的 `src/drivers/via_dongle.rs`（原 BatteryHub #343 于 PMO Wave 75 RGB 上实测逆向）。在现有 `src/backends/wireless_keyboards.rs`（`36B0:3002 / MI_01 / FF60:0061 / 33/33/0`、双向唯一 Report 0）白名单中新增精确产品名 `WAVE75-2.4G` / `WAVE 75` 变体，默认优先走 PMO `AA 10 -> AA 30 -> AA 11` 会话读取并保留 VIA `08 00 07` 回退，未放开未知产品名的 `36B0:3002` 设备；充电状态保持未知。
+- **ATK Z87 Dongle `373B:1012`（#87）**：协议事实依据 BatteryHub `7295aaab8aefa655caa8b247e2269fdd315baeff` 的 `src/drivers/evision.rs`（`OTHERS` 收录 `(0x373B, 0x1012, "ATK Z87", Keyboard, 0x06)`，交叉引用 `open-battery` 硬件验证）与 BrimDeck `ab23070250955c2282cf473e4fb6257d8b13561e` 实机捕获的 92% 回复 `04 00 00 1A 06 00 00 00 5C ...`。接入 `src/backends/vgn_keyboard.rs`（精确 `373B:1012 / FF1C:0092 / 64/64/0` 且描述符证明双向唯一 Report `04`），复用只读 `04 00 00 1A 06` 查询与休眠/回显过滤；充电状态保持未知。
+- **MCHOSE V9 PRO `291D:385D` 描述符与固件版本解析加固（#58 / #94）**：`src/backends/headset.rs` 对 `MchoseV9Pro` 的 `FF90` 主集合与 `FF82` 备选集合补充 `HidP_InitializeReportForID` 双向 `0x55/64` 报告证明（兼容拆分为多段值能力的 C-Media 描述符），并令 `receiver_version()` 拒绝全零占位（`AA 01 00 00 00 00`）与非十进制位字节，避免将未就绪响应永久缓存为 `< 0008` 固件而阻断后续电量查询。以上改动均已补齐单元测试，实机复测仍待对应反馈者验收。
+
 ## 1.5.23：AirPods BLE 电量、雷柏 `24AE:1205` 与黑吉蛇 S1-V2 配置读取
 
 - **AirPods / Beats 被动 BLE 电量（#72）**：协议事实依据 [BatteryHub `28657dda1e152dc5f9390a00f3b9c127ed9c604c`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/28657dda1e152dc5f9390a00f3b9c127ed9c604c) 的 `src/drivers/airpods.rs`、`src/ble.rs`（GPL-3.0-or-later）与 AirPodsDesktop `AppleCP.h`（MIT），按本项目生命周期独立实现。仅在系统已独立确认存在在线 Apple 音频设备（`VID&0001004C` 且 `PID 0x20xx`、存在 Apple AAP 服务 `74EC2172-0BAD-4D01-8F77-997B2BE0722A` 或名称为 AirPods/Beats，且排除非音频 CoD 与非 `0x20xx` Apple 外设）时启动 Windows WinRT 被动 `BluetoothLEAdvertisementWatcher`；无在线设备或扫描失败时立即停止并清空缓存。不发包、不安装内核驱动。

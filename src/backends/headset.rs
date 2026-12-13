@@ -111,7 +111,8 @@ fn proven(api: &HidApi, i: &HidInterface) -> bool {
         && descriptor::Descriptor::open(api, i)
             .is_some_and(|caps| caps.only_reports(i, 0x55, i.input_len, 0x55, 64)
                 || model(i) == Some(Model::MchoseV9Pro)
-                    && caps.input_output_byte_reports(i, 0x55, 64, 64))
+                    && (caps.input_output_byte_reports(i, 0x55, 64, 64)
+                        || caps.initialized_input_output_report(i, 0x55, 64)))
 }
 
 // The alternate collection is a transport for the existing FF90 target, never
@@ -303,6 +304,7 @@ fn receiver_version(reply: &[u8]) -> Option<u16> {
     if reply.len() != 64
         || reply[..2] != [0xaa, 1]
         || reply == firmware_request()
+        || !reply[2..6].iter().all(|b| *b <= 9)
     {
         return None;
     }
@@ -310,7 +312,8 @@ fn receiver_version(reply: &[u8]) -> Option<u16> {
         .iter()
         .map(u8::to_string)
         .collect::<String>();
-    decimal.parse().ok()
+    // 全零占位（0000）不是有效固件版本号，避免被永久缓存为 `< 8` 阻断电量读取。
+    decimal.parse::<u16>().ok().filter(|&v| v > 0)
 }
 
 fn firmware_candidate(
@@ -447,8 +450,10 @@ impl DeviceBackend for Headset {
             let parsed = read_pro_with(primary, pro_version(primary)?, || {
                 let report = enumeration::scan(api).ok()?;
                 pro_fallback_with(primary, &report.interfaces, |i| {
-                    descriptor::Descriptor::open(api, i)
-                        .is_some_and(|caps| caps.input_output_byte_reports(i, 0x55, 64, 64))
+                    descriptor::Descriptor::open(api, i).is_some_and(|caps| {
+                        caps.input_output_byte_reports(i, 0x55, 64, 64)
+                            || caps.initialized_input_output_report(i, 0x55, 64)
+                    })
                 })
             }, |i, request, timeout| exchange_battery(i, selected, request, timeout).ok().flatten())?;
             return Ok(snapshot(target, selected, parsed));
@@ -719,6 +724,11 @@ mod tests {
         assert_eq!(receiver_version(&reply), Some(8));
         reply[2..6].copy_from_slice(&[0, 1, 2, 3]);
         assert_eq!(receiver_version(&reply), Some(123));
+        // 全零版本与非法非十进制数字位均拒绝，避免误判为低于 0008。
+        reply[2..6].copy_from_slice(&[0, 0, 0, 0]);
+        assert!(receiver_version(&reply).is_none());
+        reply[2..6].copy_from_slice(&[0, 0, 10, 8]);
+        assert!(receiver_version(&reply).is_none());
         let mut echo = firmware_request();
         echo[2] = 0xff;
         assert!(receiver_version(&echo).is_none());

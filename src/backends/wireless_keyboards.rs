@@ -34,10 +34,28 @@ fn management(i: &HidInterface, kind: Kind) -> bool {
     }
 }
 
+/// 识别 `36B0:3002` 共享接收器上已确认支持 VIA/PMO 电量协议的精确产品名，并返回显示名与优先探测协议。
+fn evo_dongle_model(product: &str) -> Option<(&'static str, EvoProtocol)> {
+    let trimmed = product.trim();
+    if trimmed.eq_ignore_ascii_case("EVO80 2.4G") || trimmed.eq_ignore_ascii_case("EVO80") {
+        Some(("EVO80", EvoProtocol::Via))
+    } else if trimmed.eq_ignore_ascii_case("WAVE75-2.4G")
+        || trimmed.eq_ignore_ascii_case("WAVE75 2.4G")
+        || trimmed.eq_ignore_ascii_case("WAVE 75 2.4G")
+        || trimmed.eq_ignore_ascii_case("WAVE 75-2.4G")
+        || trimmed.eq_ignore_ascii_case("WAVE75")
+        || trimmed.eq_ignore_ascii_case("WAVE 75")
+    {
+        Some(("WAVE 75", EvoProtocol::Pmo))
+    } else {
+        None
+    }
+}
+
 fn control(i: &HidInterface, kind: Kind) -> bool {
     management(i, kind) && i.input_len == kind.length() && i.output_len == kind.length()
         && i.feature_len == 0 && (kind != Kind::Evo80 ||
-            (matches!(i.product.trim(), "EVO80 2.4G" | "EVO80")
+            (evo_dongle_model(&i.product).is_some()
                 && i.path.to_ascii_lowercase().split('#').nth(1)
                     .is_some_and(|part| part.split('&').any(|field| field == "mi_01"))))
 }
@@ -55,7 +73,13 @@ fn proven(api: &HidApi, i: &HidInterface, kind: Kind) -> bool {
 
 fn target(i: &HidInterface, kind: Kind) -> Target {
     let mut t = Target::new(kind.backend(), i, 0);
-    t.name = match kind { Kind::Evo80 => "EVO80".into(), Kind::Semico => "Semico 2.4G Keyboard".into() };
+    t.name = match kind {
+        Kind::Evo80 => evo_dongle_model(&i.product)
+            .map(|(name, _)| name)
+            .unwrap_or("EVO80")
+            .into(),
+        Kind::Semico => "Semico 2.4G Keyboard".into(),
+    };
     t.family = DeviceFamily::Keyboard;
     t
 }
@@ -133,14 +157,18 @@ fn query_pmo(transfer: &mut impl FnMut(&[u8], u8, bool) -> Option<Vec<u8>>) -> O
     percent
 }
 
-fn query_evo(preferred: Option<EvoProtocol>,
+fn query_evo(preferred: Option<EvoProtocol>, default_first: EvoProtocol,
     transfer: &mut impl FnMut(&[u8], u8, bool) -> Option<Vec<u8>>)
     -> Option<(u8, EvoProtocol)> {
     match preferred {
         Some(EvoProtocol::Via) => query_via(transfer).map(|p| (p, EvoProtocol::Via)),
         Some(EvoProtocol::Pmo) => query_pmo(transfer).map(|p| (p, EvoProtocol::Pmo)),
-        None => query_via(transfer).map(|p| (p, EvoProtocol::Via))
-            .or_else(|| query_pmo(transfer).map(|p| (p, EvoProtocol::Pmo))),
+        None => match default_first {
+            EvoProtocol::Via => query_via(transfer).map(|p| (p, EvoProtocol::Via))
+                .or_else(|| query_pmo(transfer).map(|p| (p, EvoProtocol::Pmo))),
+            EvoProtocol::Pmo => query_pmo(transfer).map(|p| (p, EvoProtocol::Pmo))
+                .or_else(|| query_via(transfer).map(|p| (p, EvoProtocol::Via))),
+        },
     }
 }
 
@@ -150,8 +178,9 @@ fn read_with(t: &Target, kind: Kind, preferred: Option<EvoProtocol>,
     let i = t.hid()?;
     if t.backend != kind.backend() || t.address != 0 || !control(i, kind)
         || t.key != target(i, kind).key { return Err(UNAVAILABLE.into()); }
+    let default_first = evo_dongle_model(&i.product).map(|(_, proto)| proto).unwrap_or(EvoProtocol::Via);
     let (percent, protocol) = match kind {
-        Kind::Evo80 => query_evo(preferred, &mut transfer).map(|(p, proto)| (p, Some(proto))),
+        Kind::Evo80 => query_evo(preferred, default_first, &mut transfer).map(|(p, proto)| (p, Some(proto))),
         Kind::Semico => transfer(&frame(kind, &[0xaa, 0x55, 0xcc, 0x33, 0x0e]), 0x0e, true)
             .as_deref().and_then(semico_percent).map(|p| (p, None)),
     }.ok_or(UNAVAILABLE)?;
@@ -371,7 +400,7 @@ mod tests {
     #[test]
     fn evo_falls_back_to_pmo_with_start_retry_and_a_confirmed_exit() {
         let mut commands = Vec::new(); let mut starts = 0;
-        let result = query_evo(None, &mut |packet: &[u8], command, wait| {
+        let result = query_evo(None, EvoProtocol::Via, &mut |packet: &[u8], command, wait| {
             commands.push(command); assert!(wait);
             if command == 8 { return Some(vec![0xff]); }
             assert_eq!(packet, frame(Kind::Evo80, &[0xaa, command, 0, 0, 0x18]));
@@ -386,7 +415,7 @@ mod tests {
     fn pmo_failure_always_exits_and_does_not_publish_an_unconfirmed_session() {
         for failure in [0x10, 0x30, 0x11] {
             let mut calls = Vec::new();
-            let result = query_evo(Some(EvoProtocol::Pmo), &mut |_: &[u8], command, wait| {
+            let result = query_evo(Some(EvoProtocol::Pmo), EvoProtocol::Via, &mut |_: &[u8], command, wait| {
                 calls.push((command, wait));
                 if command == failure { None } else { Some(pmo_reply(command, 42)) }
             });
@@ -401,6 +430,37 @@ mod tests {
             Some(pmo_reply(command, 255))
         }), None);
         assert_eq!(exits, 1);
+    }
+
+    #[test]
+    fn wave75_36b0_3002_prefers_pmo_protocol_and_falls_back_to_via() {
+        let mut wave = interface(Kind::Evo80, "wave");
+        wave.product = "WAVE75-2.4G".into();
+        assert!(control(&wave, Kind::Evo80));
+        let t = target(&wave, Kind::Evo80);
+        assert_eq!(t.name, "WAVE 75");
+
+        let mut commands = Vec::new();
+        let (snapshot, protocol) = read_with(&t, Kind::Evo80, None, |packet, command, wait| {
+            commands.push(command);
+            assert!(wait);
+            assert_eq!(packet, frame(Kind::Evo80, &[0xaa, command, 0, 0, 0x18]));
+            Some(pmo_reply(command, 82))
+        }).unwrap();
+        assert_eq!(commands, [0x10, 0x30, 0x11]);
+        assert_eq!(protocol, Some(EvoProtocol::Pmo));
+        assert_eq!(snapshot.target.name, "WAVE 75");
+        assert_eq!(snapshot.battery.unwrap().percent, Some(82));
+
+        // 若 PMO 不响应，仍安全退回 VIA 查询。
+        let mut fallback_cmds = Vec::new();
+        let (via_snap, via_proto) = read_with(&t, Kind::Evo80, None, |_, command, wait| {
+            if wait { fallback_cmds.push(command); }
+            if command == 8 { Some(via_reply(67)) } else { None }
+        }).unwrap();
+        assert_eq!(fallback_cmds, [0x10, 0x10, 0x11, 8]);
+        assert_eq!(via_proto, Some(EvoProtocol::Via));
+        assert_eq!(via_snap.battery.unwrap().percent, Some(67));
     }
 
     #[test]

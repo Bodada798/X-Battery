@@ -8,8 +8,11 @@ pub struct VgnKeyboard;
 const QUERY_TIMEOUT_MS: u32 = 2_500;
 
 fn management(i: &HidInterface) -> bool {
-    i.vendor_id == 0x320f && i.product_id == 0x5088
-        && i.usage_page == 0xff1c && i.usage == 0x0092
+    matches!(
+        (i.vendor_id, i.product_id),
+        (0x320f, 0x5088) | (0x373b, 0x1012)
+    ) && i.usage_page == 0xff1c
+        && i.usage == 0x0092
 }
 
 fn control(i: &HidInterface) -> bool {
@@ -167,6 +170,8 @@ mod tests {
         assert!(candidates(&[i.clone(), sibling]).is_empty());
         for (vid, pid, page, usage, input, output) in [
             (0x320f, 0x5055, 0xff1c, 0x92, 64, 64),
+            (0x373b, 0x1013, 0xff1c, 0x92, 64, 64),
+            (0x373b, 0x1012, 0xffef, 0x00, 64, 64),
             (0x046a, 0x5088, 0xff1c, 0x92, 64, 64),
             (0x320f, 0x5088, 1, 6, 64, 64),
             (0x320f, 0x5088, 0xff1c, 0x92, 32, 64),
@@ -178,5 +183,26 @@ mod tests {
             assert!(!control(&wrong));
             assert!(read_with(&target(&wrong), |_, _| panic!("must not send")).is_err());
         }
+    }
+
+    #[test]
+    fn atk_z87_dongle_373b_1012_uses_same_report4_1a_06_frame() {
+        let mut z87 = interface();
+        z87.path = r"\\?\hid#vid_373b&pid_1012&mi_01&col05#8&z87-a&0005#{hid}".into();
+        z87.vendor_id = 0x373b;
+        z87.product_id = 0x1012;
+        z87.product = "ATK Z87 Dongle".into();
+        assert!(control(&z87));
+        let t = target(&z87);
+        assert_eq!(t.name, "ATK Z87 Dongle");
+        // BrimDeck 实机捕获的 92%（0x5C）回复前缀 + 零填充。
+        let mut measured = request();
+        measured[8] = 0x5c;
+        let sample = read_with(&t, |frame, _| {
+            assert_eq!(frame, request());
+            Some(measured.to_vec())
+        }).unwrap();
+        assert!(sample.connected);
+        assert_eq!(sample.battery.unwrap().percent, Some(92));
     }
 }
