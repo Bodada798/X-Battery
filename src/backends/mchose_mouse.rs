@@ -21,28 +21,38 @@ fn model(pid: u16) -> Option<Model> {
     };
     Some(Model { name, max })
 }
-fn wireless(i: &HidInterface) -> bool { matches!(i.product_id, 0x100b | 0x1020) }
+fn a7_receiver(i: &HidInterface) -> bool { (i.vendor_id, i.product_id) == (0x5253, 0x1021) }
+fn wireless(i: &HidInterface) -> bool { matches!(i.product_id, 0x100b | 0x1020) || a7_receiver(i) }
 fn management(i: &HidInterface) -> bool {
     let product = match i.vendor_id {
         0x3837 => matches!(i.product_id, 0x100b | 0x1020 | 0x4018 | 0x4023 | 0x4019 | 0x4021 | 0x4015),
-        0x5253 => matches!(i.product_id, 0x1020 | 0x1011),
+        0x5253 => matches!(i.product_id, 0x1020 | 0x1021 | 0x1011),
         _ => false,
     };
     product && i.usage_page == 0xff01 && i.usage == 1
 }
-fn control(i: &HidInterface) -> bool { management(i) && i.feature_len == LENGTH }
+fn control(i: &HidInterface) -> bool {
+    if !management(i) || i.feature_len != LENGTH { return false; }
+    if !a7_receiver(i) { return true; }
+    // 1021 is shared with other mice. The adjacent FF0B collection is for firmware.
+    i.product == "MCHOSE A7 Pro" && (i.input_len, i.output_len) == (LENGTH, LENGTH)
+        && i.path.split('#').nth(1).is_some_and(|hw|
+            hw.eq_ignore_ascii_case("vid_5253&pid_1021&mi_02&col02"))
+}
 fn candidates(interfaces: &[HidInterface]) -> Vec<&HidInterface> {
     interfaces.iter().filter(|i| control(i) && interfaces.iter().filter(|other|
         management(other) && channel::collection_group(i) == channel::collection_group(other)).count() == 1).collect()
 }
 fn proven(api: &HidApi, i: &HidInterface) -> bool {
     control(i) && descriptor::Descriptor::open(api, i)
-        .is_some_and(|d| d.feature_reports(i, LENGTH, &[0x11, 0x12], &[0x11, 0x12, 0x14]))
+        .is_some_and(|d| d.feature_reports(i, LENGTH, &[0x11, 0x12], &[0x11, 0x12, 0x14])
+            && (!a7_receiver(i) || d.feature_byte_report(i, 0x11, 21)))
 }
 fn candidate(i: &HidInterface) -> Target {
     let mut t = Target::new(BackendId::MchoseMouse, i, 0);
     t.family = DeviceFamily::Mouse;
-    t.name = "MCHOSE Mouse".into(); t
+    if !a7_receiver(i) { t.name = "MCHOSE Mouse".into(); }
+    t
 }
 fn request(command: u8) -> Option<[u8; LENGTH as usize]> {
     let (report, count) = match command { 3 | 6 => (0x11, 20), 0x67 => (0x12, 64), _ => return None };
@@ -69,6 +79,7 @@ impl State {
     fn decode(data: &[u8], i: &HidInterface) -> Option<Self> {
         if data.len() != 11 { return None; }
         let vid = word(data, 0); let pid = word(data, 2);
+        if a7_receiver(i) && (vid, pid) != (0x5253, 0x0010) { return None; }
         if !matches!(vid, 0x3837 | 0x5253) || matches!(pid, 0 | 0xffff | 0x100a | 0x100b | 0x1020 | 0x1021)
             || !wireless(i) && (vid != i.vendor_id || pid != i.product_id) || data[9] > 100 { return None; }
         // The vendor parser's little-endian bit fields run from bit zero.
@@ -162,7 +173,7 @@ impl<C: Channel> Session<C> {
             // reissued (HaloBattery). Confirm two independently requested valid
             // states; never replay the configuration write or broaden model gates.
             let reask = command == 6 && self.interface.vendor_id == 0x5253
-                && self.interface.product_id == 0x1020;
+                && matches!(self.interface.product_id, 0x1020 | 0x1021);
             for attempt in 0..if reask { 8 } else { 20 } {
                 if Instant::now() >= deadline { break; }
                 if reask && attempt > 0 { self.channel.send(&p).ok()?; }
@@ -197,6 +208,7 @@ impl<C: Channel> Session<C> {
         State::decode(&r, &i)
     }
     fn config(&mut self, state: &State) -> Option<Config> {
+        if a7_receiver(&self.interface) { return None; }
         let m = model(state.pid)?; let is_wireless = wireless(&self.interface);
         let raw = self.query(0x67, |r| dpi(r, m, is_wireless).is_some())?;
         Config::new(raw, state, is_wireless)
@@ -259,6 +271,7 @@ impl<C: Channel> Session<C> {
             connected: false, dpi: Dpi::default(), polling_rate: Default::default(), sensor_mode: Default::default() }
     }
     fn switch(&mut self, target: &Target, stage: DpiStage, token: u64) -> Result<(), String> {
+        if a7_receiver(&self.interface) { return Err(UNAVAILABLE.into()); }
         let is_wireless = wireless(&self.interface);
         if is_wireless && self.link() != Some(true) { return Err(UNAVAILABLE.into()); }
         let state = self.state().filter(|s| s.online && s.battery.is_some()).ok_or(UNAVAILABLE)?;
@@ -393,6 +406,36 @@ mod tests {
     fn session() -> Session<Reports> {
         let i = interface(0x5253, 0x1020, "a");
         Session { channel: Reports::new(i.clone()), interface: i }
+    }
+
+    #[test]
+    fn a7_pro_uses_verified_receiver_and_paired_mouse_for_battery_only() {
+        let mut i = interface(0x5253, 0x1021, "a7");
+        i.product = "MCHOSE A7 Pro".into();
+        assert!(!control(&i));
+        i.path = i.path.replace("col05", "Col02").replace("&0005", "&0001");
+        assert!(control(&i));
+        let mut other = i.clone(); other.product = "MCHOSE M7 Pro".into();
+        assert!(!control(&other));
+        let mut fw = i.clone(); fw.usage_page = 0xff0b; fw.usage = 0x104;
+        assert!(!control(&fw));
+        // 21-byte Feature 11 replies from the 2.4 GHz A7 Pro, firmware 5.4.7.4.
+        let link_frame = hex("11 fc fe ac ad de ef fe ff ff ff ff ff ff ff ff ff ff ff ff ff");
+        let state_frame = hex("11 f9 ac ad ef ff fa fb f8 fb f6 bd ff bd ff ff ff ff ff ff ff");
+        assert_eq!(link(&payload(&link_frame, 3).unwrap(), &i), Some(true));
+        let mut s = Session { channel: Reports::new(i.clone()), interface: i };
+        s.channel.status = payload(&state_frame, 6).unwrap();
+        let snap = s.snapshot().unwrap();
+        assert!(snap.target.verified_identity && snap.connected);
+        assert_eq!(snap.target.name, "MCHOSE A7 Pro");
+        let b = snap.battery.unwrap();
+        assert_eq!((b.percent, b.charging), (Some(66), Some(false)));
+        assert_eq!(snap.dpi, Dpi::default());
+        assert_eq!(s.channel.sent, [3, 6, 6, 3]);
+        s.channel.status[2..4].copy_from_slice(&0x4021u16.to_le_bytes());
+        assert!(s.snapshot().is_err());
+        assert!(s.channel.writes.is_empty());
+        assert_eq!(s.channel.config_queries, 0);
     }
 
     #[test]

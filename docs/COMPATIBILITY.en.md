@@ -2,6 +2,10 @@
 
 [简体中文](COMPATIBILITY.md)
 
+## MCHOSE A7 Pro
+
+2.4 GHz receiver `5253:1021`, paired mouse `5253:0010`. Hardware returned 66%, not charging. Charging transitions and sleep recovery remain untested. Battery and charge status only; no configuration support. See [protocol details](PROTOCOLS.en.md#mchose-a7-pro).
+
 ## NDIY N1
 
 | Connection | Supported features | Validation |

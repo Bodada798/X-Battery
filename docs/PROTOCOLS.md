@@ -2,6 +2,12 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
+## MCHOSE A7 Pro
+
+[M HUB 脚本](https://www.mchose.com.cn/assets/main-BJ5gWLeC.js)（SHA-256 `3338ecadb4c8b976876b224df313b3209dafcb0d42c99f7a6c1e7ce2d3fbbbc3`）的型号表列出本体 PID 16 和接收器 4129、4128。只扩展实测的 `5253:1021 / MCHOSE A7 Pro / MI_02 Col02 / FF01:0001 / 65/65/65`，Feature 11 须为 21 字节。排除 FF0B 固件集合。按 `readCommandEntrance` 取反，`03` 前后核对配对与连接，`06` 每次重发后等待 120 ms，须连续两份有效状态一致且本体为 `5253:0010`。不调用配置读取或写入。
+
+2026-12-13 实机 `11 F9 AC AD EF FF FA FB F8 FB F6 BD FF BD FF FF FF FF FF FF FF` 解出固件 5.4.7.4、连接标志 `09`、66%、未充电。实帧及模拟错型号、误匹配测试见 `mchose_mouse.rs`；其余固件、充电变化及休眠唤醒待验证。
+
 <a id="ndiy-n1"></a>
 
 ## NDIY-狂牙 N1（`3151:5045` 2.4G 接收器）
