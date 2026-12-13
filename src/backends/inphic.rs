@@ -426,7 +426,7 @@ mod tests {
             |target: &mut Target| target.backend = BackendId::StandardHid,
             |target: &mut Target| target.address = 1,
             |target: &mut Target| target.key = "another device".into(),
-            |target: &mut Target| target.endpoint = Endpoint::XInput(0),
+            |target: &mut Target| target.endpoint = Endpoint::XInput { slot: 0, usb_id: None },
         ] {
             let mut wrong = original.clone();
             mutate(&mut wrong);

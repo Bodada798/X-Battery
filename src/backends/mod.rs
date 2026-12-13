@@ -106,6 +106,7 @@ pub mod corsair_mouse;
 pub mod zowie;
 pub mod valkyrie_m3;
 pub mod issue_devices;
+pub mod ndiy_n1;
 
 pub use crate::device::{Battery, BatteryLevel, Dpi};
 use crate::{device::DeviceFamily, hid::HidInterface, win32::HidApi};
@@ -210,10 +211,11 @@ pub enum BackendId {
     AtkHfd,
     RogSpeedNova,
     HjsS1V2,
+    NdiyN1,
 }
 
-pub const ADDITIONAL_BACKENDS: [BackendId; 97] = [
-    BackendId::AtkHfd, BackendId::RogSpeedNova, BackendId::HjsS1V2,
+pub const ADDITIONAL_BACKENDS: [BackendId; 98] = [
+    BackendId::AtkHfd, BackendId::RogSpeedNova, BackendId::HjsS1V2, BackendId::NdiyN1,
     BackendId::AppleTrackpad,
     BackendId::BarracudaX,
     BackendId::Evo80, BackendId::SemicoKeyboard,
@@ -242,6 +244,7 @@ impl BackendId {
             Self::AtkHfd => "ATK A87 Pro",
             Self::RogSpeedNova => "ROG SpeedNova 8K",
             Self::HjsS1V2 => "HJS S1-V2",
+            Self::NdiyN1 => "NDIY-狂牙 N1",
             Self::RogKeyboard => "ROG OMNI keyboard",
             Self::RapooVt3Pro => "Rapoo VT3 PRO MAX",
             Self::InphicReceiver => "Inphic B5 receiver",
@@ -280,11 +283,11 @@ impl BackendId {
             Self::EweadnS9 => "EWEADN S9",
             Self::EweadnS9Pro => "EWEADN S9 PRO 8K",
             Self::EweadnX23 => "EWEADN X23 Pro",
-            Self::EweadnX87 => "EWEADN X87 keyboard",
+            Self::EweadnX87 => "EWEADN X87 / XINMENG M75 keyboard",
             Self::Dareu => "DAREU Jm",
             Self::DareuEm901 => "DAREU EM901 / CM610 Pro",
             Self::EightBitDo => "8BitDo Pro 3",
-            Self::Flydigi => "Flydigi APEX5",
+            Self::Flydigi => "Flydigi APEX5 / Vader 5 Pro",
             Self::GameSir => "GameSir controller",
             Self::GearHub => "GearHub Feature mouse",
             Self::G3m => "HECATE G3M PRO",
@@ -338,7 +341,7 @@ impl BackendId {
     }
 
     pub fn precedes_standard(self) -> bool {
-        if matches!(self, Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2) { return true; }
+        if matches!(self, Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 | Self::NdiyN1) { return true; }
         if self == Self::BarracudaX { return true; }
         if self == Self::AppleTrackpad { return true; }
         if matches!(self, Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102) { return true; }
@@ -363,7 +366,7 @@ impl BackendId {
 
     pub fn sample_lifetime(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
-            Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 => 120,
+            Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 | Self::NdiyN1 => 120,
             Self::BarracudaX => 600,
             Self::AppleTrackpad => 120,
             Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => 120,
@@ -399,6 +402,7 @@ impl BackendId {
     pub fn publish_interval_limit_ms(self) -> Option<u64> {
         match self {
             Self::Evo80 | Self::SemicoKeyboard | Self::AtkHfd | Self::RogSpeedNova | Self::HjsS1V2 => Some(60_000),
+            Self::NdiyN1 => Some(10_000),
             Self::BarracudaX => Some(60_000),
             Self::AppleTrackpad => Some(60_000),
             Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102 => Some(60_000),
@@ -431,7 +435,7 @@ impl BackendId {
 #[derive(Clone, Debug)]
 pub enum Endpoint {
     Hid(HidInterface),
-    XInput(u8),
+    XInput { slot: u8, usb_id: Option<(u16, u16)> },
 }
 
 #[derive(Clone, Debug)]
@@ -470,7 +474,7 @@ impl Target {
     pub fn hid(&self) -> Result<&HidInterface, String> {
         match &self.endpoint {
             Endpoint::Hid(interface) => Ok(interface),
-            Endpoint::XInput(_) => Err("此设备没有 HID 控制接口".into()),
+            Endpoint::XInput { .. } => Err("此设备没有 HID 控制接口".into()),
         }
     }
 
@@ -478,14 +482,14 @@ impl Target {
     pub fn hid_mut(&mut self) -> &mut HidInterface {
         match &mut self.endpoint {
             Endpoint::Hid(interface) => interface,
-            Endpoint::XInput(_) => panic!("expected HID test target"),
+            Endpoint::XInput { .. } => panic!("expected HID test target"),
         }
     }
 
     pub fn channel_key(&self) -> String {
         match &self.endpoint {
             Endpoint::Hid(interface) => interface.path.clone(),
-            Endpoint::XInput(slot) => format!("xinput:{slot}"),
+            Endpoint::XInput { slot, .. } => format!("xinput:{slot}"),
         }
     }
 
@@ -507,7 +511,7 @@ impl Target {
             (Endpoint::Hid(a), Endpoint::Hid(b)) if self.backend == BackendId::Razer =>
                 razer::collection_group(a) == razer::collection_group(b),
             (Endpoint::Hid(a), Endpoint::Hid(b)) => a.path.eq_ignore_ascii_case(&b.path),
-            (Endpoint::XInput(a), Endpoint::XInput(b)) => a == b,
+            (Endpoint::XInput { slot: a, .. }, Endpoint::XInput { slot: b, .. }) => a == b,
             _ => false,
         }
     }
@@ -525,6 +529,8 @@ impl Target {
         // Backend display names may expand; existing device preferences keep their key.
         let key_prefix = match backend {
             BackendId::VgnDragonfly3 => "VGN Dragonfly3 SE",
+            BackendId::Flydigi => "Flydigi APEX5",
+            BackendId::EweadnX87 => "EWEADN X87 keyboard",
             BackendId::Nova => "Arctis Nova",
             BackendId::HyperX => "HyperX Alpha 2",
             BackendId::EndgameWe => "Read-only protocol table",
@@ -692,6 +698,9 @@ fn merge_additional_results(
     }
     if successful_backends == 0 && !failures.is_empty() {
         return Err(failures.join("; "));
+    }
+    if let Some(key) = flydigi::redundant_slot(&snapshots, std::time::Instant::now()).map(str::to_owned) {
+        snapshots.retain(|s| s.target.key != key);
     }
     Ok(snapshots)
 }
@@ -886,6 +895,7 @@ fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
         BackendId::AtkHfd => &issue_devices::AtkHfd,
         BackendId::RogSpeedNova => &issue_devices::RogSpeedNova,
         BackendId::HjsS1V2 => &issue_devices::HjsS1V2,
+        BackendId::NdiyN1 => &ndiy_n1::NdiyN1,
     }
 }
 
@@ -1219,6 +1229,8 @@ mod tests {
         for (backend, prefix) in [
             (BackendId::Nova, "Arctis Nova"),
             (BackendId::VgnDragonfly3, "VGN Dragonfly3 SE"),
+            (BackendId::Flydigi, "Flydigi APEX5"),
+            (BackendId::EweadnX87, "EWEADN X87 keyboard"),
             (BackendId::HyperX, "HyperX Alpha 2"),
         ] {
             let mut target = reading(backend).target;

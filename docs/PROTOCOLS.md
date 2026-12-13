@@ -2,6 +2,38 @@
 
 [English](PROTOCOLS.en.md) · [已实现兼容性](COMPATIBILITY.md)
 
+## XINMENG M75
+
+依据 M75 keyboard Driver Beta 1.0.0.0 的 `DeviceDriver.exe`（SHA-256 `ff19aa79cde50dd9121875f044752ee53bfe0eba3a4adbe687d2caabbb62d85b`，电量轮询 `0x435EB0`、设备发现 `0x450360`）与 2026-12-13 实机通信。`config.xml` 列出的有线本体是 `0C45:8006`，无线为 `05AC:024F`。实际接收器是 `0C45:FEFE / 2.4G Dongle / bcdDevice 0138 / MI_03`，无 Col 后缀，`FF60:0061 / 33/33/0`，双向唯一无编号 32 字节数组。仅该组合选择 M75 协议；不对 FF59、键盘输入集合、USB 本体或配置中的其他接收器发新命令。
+
+同一接收器加锁后先发 `00 20 01`，有效才发 `00 02`；两条均补零，Windows byte32 分别为 `21`、`02`。去掉零 Report ID 后校验 32 字节、前三字节、非原样回显和 byte31 累加和。电量取 `20 01 00` 回复的 byte3（1–100），身份回复 byte7–10 必须为 `45 0C 06 80`，对应下游 `0C45:8006`。实测 100% 和 99%；测试回放完整 99% 回复，身份使用实测前缀与合成尾部。0% 无法排除回显，充电、休眠及其他固件待验证。
+
+## Flydigi Vader 5 Pro
+
+依据[飞智空间站](https://space_station.flydigi.com/) `index-CxBzM9Iw.js`（SHA-256 `14addd46cd44c393cb0ed18dd49fb57835a9c919ebaf6fd5cafc44aea3d3c627`）、GPA6 核心库（SHA-256 `b0f085958776b470ef2db611fe5cfb570f1da6171ee519c42f5fcb9ad4774cae`）及本机 2026-12-13 实测。限 `37D7:2401 / Flydigi Vader 5 Pro / MI_02 / FFA0:0001 / 33/33/0`，要求双向唯一无编号字节数组。只发 GET_INFO `00 5A A5 01 02 03` 补零至 33 字节。Windows 回复含零 ID，前缀 `00 5A A5 01 01 00 82 01`，byte32 须为 byte3 至 31 累加和的低八位。byte12 高四位 0/1 为未充电/充电，低四位 0–10 显示近似百分比。实测 `0A`；测试省略设备地址并重新生成校验和，属合成帧。充电切换、休眠和其他模式待实测。
+
+系统 XInput 1.4 可选扩展 `XInputGetCapabilitiesEx`（序号 108）只用于读取当前槽位的 VID/PID。本机实测槽位返回 `37D7:2401`。仅一个该型号的在线槽位、无电量，且仅一个同型号在线 HID 有已确认且未过期的读数时，设备列表隐藏空槽位。扩展缺失、型号不符、多个同型号或读数失效均保留通用显示。不会按槽位顺序分配电量，不迁移设置或历史。原始诊断仍分别列出两个来源。
+
+## MCHOSE A7 Pro
+
+[M HUB 脚本](https://www.mchose.com.cn/assets/main-BJ5gWLeC.js)（SHA-256 `3338ecadb4c8b976876b224df313b3209dafcb0d42c99f7a6c1e7ce2d3fbbbc3`）的型号表列出本体 PID 16 和接收器 4129、4128。只扩展实测的 `5253:1021 / MCHOSE A7 Pro / MI_02 Col02 / FF01:0001 / 65/65/65`，Feature 11 须为 21 字节。排除 FF0B 固件集合。按 `readCommandEntrance` 取反，`03` 前后核对配对与连接，`06` 每次重发后等待 120 ms，须连续两份有效状态一致且本体为 `5253:0010`。不调用配置读取或写入。命中上述实测接口并通过报告校验时，由专用后端独占查询；其他变体保留 1.5.25 的通用只读路径。
+
+2026-12-13 实机 `11 F9 AC AD EF FF FA FB F8 FB F6 BD FF BD FF FF FF FF FF FF FF` 解出固件 5.4.7.4、连接标志 `09`、66%、未充电。实帧及模拟错型号、误匹配测试见 `mchose_mouse.rs`；其余固件、充电变化及休眠唤醒待验证。
+
+<a id="ndiy-n1"></a>
+
+## NDIY-狂牙 N1（`3151:5045` 2.4G 接收器）
+
+依据用户设备报告的接收器身份及接口清单，以及官方 [QMK v4 驱动](https://qmk.top/v4/)（[入口 JS](https://qmk.top/v4/js/index.0406f2f2.js) SHA-256：`262BF00883F949215B04502EF1371CD98CF515F6575264DAD5813DA8613056D2`；[设备目录](https://qmk.top/v4/supported-devices.json) SHA-256：`20E2810B53C7F918BBD2C006F88CED4EEC1B608A01FDDD2BB324CE34961557D3`）。官方目录中的 NDIY-N1 ID 为 3565（六档固件）和 3644（八档固件），设备信息均映射到 `NDIY-N1`；2.4G 接收器 `3151:5045` 是独立的 dongle HID 接口。适配器不依据 VID/PID 或产品串单独推断连接的鼠标型号。
+
+严格匹配报告中的 `3151:5045`、产品串 `2.4G Wireless Mouse`、`MI_02 / FFFF:0002 / 0/0/65` 和单一零 ID Feature 报告。通过同一物理 HID 集合锁串行传输。每次只读轮询使用 Feature 报告 `00 F7`：Windows 收到的 65 字节回复含零 Report ID，余下 64 字节中 payload[0] 是接收器可读状态、payload[2] 是鼠标电量、payload[4] 的 0 表示鼠标在线、payload[5] 是可发送状态、payload[6] 是当前下游设备类型、payload[8] 是 RF boot 状态。只接受设备类型 2（鼠标）或 3（键盘与鼠标）、合法 0–100 电量和位字段；充电含义未在官方这一状态解析路径确认，保持未知。
+
+状态正常、鼠标在线且可发送时，先用 `00 F6 05` 选择鼠标，再发 `00 8F 00 00 00 00 00 00 70 00`（各帧补零至 65 字节，载荷 byte7 为前七字节之和低八位的反码）。等待接收器报告可读，再用 `00 FC` 取回型号回复。发送和读取前各最多检查五次状态。仅在 `8F` 回复中的小端 32 位 ID 为 3565 或 3644 后，才从下一份在线 `F7` 读取电量。拒绝升级模式、离线、回显、短帧和非法电量。
+
+接收器在场时，首次失败、忙碌或休眠可在下次刷新重试，自动重试间隔上限 10 秒。仅其他有效型号 ID 退避 300 秒。正常查询按开始时间间隔至少 60 秒，其间复用原采样时间，120 秒后过期。按接口路径和序列号隔离，拔出后清理。
+
+2026-12-13：一台 N1 通过 Windows 2.4G 接收器实测。命令行先后读到 73% 和 72%，修复后图形程序在启动当秒记录 72%，同次命令行读数一致。休眠重试、传输失败及两个型号 ID 的测试使用合成帧。未分别验收两种固件、真实零电量、充电变化、休眠唤醒及与官方驱动共存。
+
 ## 1.5.25：上游已证实设备接入与 V9 PRO 兼容加固（#58 / #86 / #87 / #94）
 
 - **MCHOSE A7 Pro 接收器 `5253:1021`（#58）**：协议事实依据 [BatteryHub `7295aaab8aefa655caa8b247e2269fdd315baeff`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/7295aaab8aefa655caa8b247e2269fdd315baeff) 的 `src/drivers/mchose.rs`（GPL-3.0-or-later）与 [BrimDeck `ab23070250955c2282cf473e4fb6257d8b13561e`](https://github.com/MoFeng2223/BrimDeck/blob/ab23070250955c2282cf473e4fb6257d8b13561e/src/BrimDeck.Core/DeviceProtocols.cs)（Apache-2.0，明确记录 `5253:1021` 为 MCHOSE A7 2.4G 接收器），复用现有只读反码 Feature 路径（`src/backends/mchose_readonly.rs`）。限定 `5253:1021 / FF01:0001 / feature_len=65`，逐报告证明 `0x12/65` 与 `0x11/21` 后仅发只读状态查询 `06`（反码 `F9`），校验反码 VID 为 `5253/3837`、非零/非 `FFFF` 型号与 `1..=100` 电量；不开放 DPI/回报率写入，与 `mchose_mouse.rs`（`5253:1020/1011`）互斥。
@@ -522,7 +554,7 @@ Arctis Nova 的型号与状态偏移由 HeadsetControl 交叉核对，Windows 65
 
 设备地址现在区分 HID 接口与 XInput 槽位；现有 HID 识别键和品牌协议沿用原逻辑。XInput 的连接证据来自 API 返回值，不来自 HID 枚举。新增明确无电池标志，与暂时没读到电量分开，有线或未知电池类型清除旧采样；普通失败不会延长采样寿命。显示代表值为 0/20/50/100，始终带 ≈，不进入精确百分比通知。
 
-XInput 不提供型号或持久物理 ID，不使用 VID/PID 猜测槽位，也不推断虚拟控制器对应哪个 HID 设备。偏好按系统槽位保存，快速替换和跨协议重复项的边界已写入兼容性说明。本项目尚无对应手柄电量实测。
+XInput 电池 API 不提供持久物理 ID。仅[黑武士 5 Pro](#flydigi-vader-5-pro)使用可选扩展中明确返回的型号标识过滤重复空卡。偏好按系统槽位保存，快速替换和跨协议重复项的边界已写入兼容性说明。本项目尚无对应手柄电量实测。
 
 ## 1.4.7：Sony INZONE 电量
 

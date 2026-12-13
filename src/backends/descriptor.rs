@@ -33,6 +33,16 @@ impl Descriptor {
         Some(descriptor)
     }
 
+    /// Read bcdDevice from the same handle as the report capabilities.
+    pub fn device_version(&self, interface: &HidInterface) -> Option<u16> {
+        let mut attr = HiddAttributes {
+            size: core::mem::size_of::<HiddAttributes>() as u32, ..Default::default()
+        };
+        if unsafe { (self.api.get_attributes)(self.handle, &mut attr) } == 0 { return None; }
+        (attr.vendor_id == interface.vendor_id && attr.product_id == interface.product_id)
+            .then_some(attr.version_number)
+    }
+
     fn report_ids(&self, kind: u32) -> Option<Vec<u8>> {
         let (button_count, value_count) = match kind {
             0 => (self.caps.number_input_button_caps, self.caps.number_input_value_caps),

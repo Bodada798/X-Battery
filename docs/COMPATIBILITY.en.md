@@ -2,6 +2,26 @@
 
 [简体中文](COMPATIBILITY.md)
 
+## XINMENG M75
+
+Observed 99% and 100% via the `0C45:FEFE` 2.4 GHz receiver (revision `0138`). The paired keyboard is identified as `XINMENG M75`. Charging is unknown. This path excludes USB wired, Bluetooth and other receiver revisions. Shared discovery with X87 yields one card. See [protocol details](PROTOCOLS.en.md#xinmeng-m75).
+
+## Flydigi Vader 5 Pro
+
+The `37D7:2401` receiver reports levels 0–10 in approximate 10% steps. One controller returned level 10 (≈100%), not charging. XInput reported wired, which does not imply a full battery. A valid HID reading hides a uniquely matching empty XInput row without merging histories. See [protocol details](PROTOCOLS.en.md#flydigi-vader-5-pro).
+
+## MCHOSE A7 Pro
+
+2.4 GHz receiver `5253:1021`, paired mouse `5253:0010`. Hardware returned 66%, not charging. Charging transitions and sleep recovery remain untested. Battery and charge status only; no configuration support. See [protocol details](PROTOCOLS.en.md#mchose-a7-pro).
+
+## NDIY N1
+
+| Connection | Supported features | Validation |
+| --- | --- | --- |
+| 2.4 GHz receiver `3151:5045` | Mouse battery; charging unknown | Battery readings confirmed on one N1. Both catalog IDs have synthetic coverage, not separate hardware validation. |
+
+If the mouse is asleep at startup, move it and refresh or wait about 10 seconds for an automatic retry. After a successful read the level updates about once a minute. The receiver must identify the paired mouse as an N1. Wired mode, Bluetooth and settings writes are not included. See [protocol research](PROTOCOLS.en.md#ndiy-n1).
+
 ## 1.5.23: issue and PR updates
 
 - **PR #73 (ATK F1 ULTRA MAX 2.0):** Adds CID/MID `1/12` name and merges wired (`373B:11ED`) and 8K Nano receiver (`373B:11FE`) endpoints into one card with history migration when unambiguous and serials match. Verified on hardware by the contributor.
@@ -611,7 +631,7 @@ Windows' system XInput 1.4 provides four slots through `XInputGetState` and `XIn
 
 Only known wireless battery types supply usable levels. Empty / Low / Medium / Full display as ≈0% / ≈20% / ≈50% / ≈100%. These are application display representatives: Windows defines no percentage boundaries or charging flag. Wired and unknown battery types clear previous numbers immediately. Failed queries retain the original measurement timestamp, with expiry after eight seconds. A confirmed disconnect clears that slot's battery before another controller can reuse it.
 
-Names, tray selection and order are saved by slot. XInput exposes no stable physical identity, so preferences follow the slot when controllers change or Windows reassigns it; a replacement between polls without an observed disconnect cannot be identified. Virtual XInput controllers can appear alongside their physical HID device, and reliable cross-protocol deduplication is not implemented. Users can select which cards appear in the tray.
+Names, tray selection and order are saved by slot. XInput exposes no stable physical identity, so preferences follow the slot when controllers change or Windows reassigns it; a replacement between polls without an observed disconnect cannot be identified. Virtual XInput controllers can appear alongside their physical HID device, except for the uniquely matched empty row described under [Vader 5 Pro](#flydigi-vader-5-pro). Users can select which cards appear in the tray.
 
 XInput battery grades, wireless / wired transitions, sleep recovery and different drivers still need hardware acceptance.
 

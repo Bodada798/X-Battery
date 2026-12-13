@@ -2,6 +2,38 @@
 
 [简体中文](PROTOCOLS.md) · [Implemented compatibility](COMPATIBILITY.en.md)
 
+## XINMENG M75
+
+Sources: M75 keyboard Driver Beta 1.0.0.0 `DeviceDriver.exe` (SHA-256 `ff19aa79cde50dd9121875f044752ee53bfe0eba3a4adbe687d2caabbb62d85b`, battery `0x435EB0`, discovery `0x450360`) and hardware on 2026-12-13. Its `config.xml` lists `0C45:8006` wired and `05AC:024F` wireless. The actual receiver is `0C45:FEFE / 2.4G Dongle / bcdDevice 0138 / MI_03` without a Col suffix, `FF60:0061 / 33/33/0`, one unnumbered 32-byte array each way. Only this combination selects the M75 protocol. No new commands target FF59, keyboard inputs, the wired body or other catalog receivers.
+
+Under the receiver lock, send `00 20 01` followed by `00 02` only after a valid level. Zero-pad and set Windows byte32 to `21` and `02` respectively. Strip the zero report ID, require 32 bytes, matching first three bytes and byte31 additive checksum, and reject exact echoes. Battery is byte3 (1–100) of `20 01 00`; require identity bytes 7–10 `45 0C 06 80` for paired `0C45:8006`. Observed 100% and 99%. Tests replay the full 99% reply and reconstruct identity from its observed prefix. Zero can equal an echo; charging, sleep and other firmware remain unverified.
+
+## Flydigi Vader 5 Pro
+
+Sources: [Flydigi Space Station](https://space_station.flydigi.com/) `index-CxBzM9Iw.js` (SHA-256 `14addd46cd44c393cb0ed18dd49fb57835a9c919ebaf6fd5cafc44aea3d3c627`), GPA6 core (SHA-256 `b0f085958776b470ef2db611fe5cfb570f1da6171ee519c42f5fcb9ad4774cae`) and hardware on 2026-12-13. Require `37D7:2401 / Flydigi Vader 5 Pro / MI_02 / FFA0:0001 / 33/33/0` with one unnumbered byte array each way. Send only GET_INFO `00 5A A5 01 02 03`, padded to 33 bytes. Require a 33-byte Windows reply starting `00 5A A5 01 01 00 82 01`, with byte32 equal to the low byte of the sum of bytes 3–31. Byte12 high nibble 0/1 indicates not charging/charging, low nibble 0–10 gives approximate tenths. Observed `0A`; synthetic tests omit the address and recalculate the checksum. Charging transitions, sleep and other modes remain unverified.
+
+The optional system XInput 1.4 `XInputGetCapabilitiesEx` (ordinal 108) supplies only the current slot's VID/PID, observed as `37D7:2401`. Suppress the empty row only for one such connected slot and one matching connected HID with a verified unexpired reading. Missing extension, ambiguity or expired measurements retain the generic display. No slot-order inference, settings migration or history merge. Diagnostics list both sources.
+
+## MCHOSE A7 Pro
+
+[M HUB](https://www.mchose.com.cn/assets/main-BJ5gWLeC.js) (SHA-256 `3338ecadb4c8b976876b224df313b3209dafcb0d42c99f7a6c1e7ce2d3fbbbc3`) lists mouse PID 16 and receivers 4129/4128. The new path is restricted to `5253:1021 / MCHOSE A7 Pro / MI_02 Col02 / FF01:0001 / 65/65/65` with 21-byte Feature 11. It excludes FF0B firmware and uses the inverted `readCommandEntrance` format. Verify link `03` before and after two matching `06` replies, each independently requested with a 120 ms wait. Require downstream `5253:0010`; no settings queries or writes. Only the proven interface uses the dedicated backend; other variants retain the generic 1.5.25 read-only path.
+
+On 2026-12-13, hardware reply `11 F9 AC AD EF FF FA FB F8 FB F6 BD FF BD FF FF FF FF FF FF FF` decoded to firmware 5.4.7.4, flags `09`, 66%, not charging. `mchose_mouse.rs` replays the observations and synthetic mismatches. Other firmware, charging transitions and sleep/wake remain untested.
+
+<a id="ndiy-n1"></a>
+
+## NDIY N1 (`3151:5045` 2.4 GHz receiver)
+
+Based on the user's receiver inventory and the official [QMK v4 driver](https://qmk.top/v4/) ([entry JS](https://qmk.top/v4/js/index.0406f2f2.js) SHA-256 `262BF00883F949215B04502EF1371CD98CF515F6575264DAD5813DA8613056D2`; [device catalog](https://qmk.top/v4/supported-devices.json) SHA-256 `20E2810B53C7F918BBD2C006F88CED4EEC1B608A01FDDD2BB324CE34961557D3`). The catalog lists NDIY-N1 ID 3565 (six-stage firmware) and 3644 (eight-stage firmware); both device entries resolve to NDIY-N1. The 2.4 GHz `3151:5045` receiver is a separate dongle HID interface. The adapter does not infer the connected mouse model from VID/PID or product string alone.
+
+The discovery gate requires `3151:5045`, product string `2.4G Wireless Mouse`, `MI_02 / FFFF:0002 / 0/0/65`, and a descriptor-proven sole zero-ID Feature report. A shared physical-collection lock serializes transactions. Read-only Feature `00 F7` status replies contain a zero Report ID followed by a 64-byte payload: payload[0] is receiver read readiness, payload[2] mouse battery, payload[4] uses 0 for online, payload[5] is downstream send readiness, payload[6] identifies the active downstream type, and payload[8] marks RF boot. Only type 2 (mouse) or 3 (keyboard and mouse), valid 0–100 levels and valid flag bits are accepted. This official status parser does not establish the charging meaning, so charging stays unknown.
+
+When the mouse is online and ready to send, select its route with `00 F6 05` and request identity with `00 8F 00 00 00 00 00 00 70 00`. Reports are zero-padded to 65 bytes; payload byte 7 is the ones’ complement of the low byte of the sum of the first seven payload bytes. Wait for read readiness before retrieving the reply with `00 FC`. Each readiness check is bounded to five polls. Only a little-endian 32-bit ID of 3565 or 3644 in an `8F` reply allows the next online `F7` to supply a level. Boot mode, offline states, echoes, short replies and invalid levels are rejected.
+
+With a receiver present, sleep, busy or failed reads allow a retry on the next refresh, with an automatic interval capped at 10 seconds. Only a valid different model ID triggers a 300-second delay. Successful rounds are spaced at least 60 seconds apart from their start. Intermediate updates preserve the original sample timestamp, with expiry after 120 seconds. State is isolated by path and serial and cleared on removal.
+
+2026-12-13: One N1 was tested on Windows over 2.4 GHz. CLI reads returned 73% and later 72%. After the fix the GUI recorded 72% in its startup second, matching the CLI. Sleep recovery, failed transfers and both model IDs use synthetic frames in tests. Separate hardware verification of both variants, true zero, charging changes, sleep/wake and coexistence with the vendor driver remain pending.
+
 ## 1.5.23: AirPods BLE battery, Rapoo `24AE:1205` and HJS S1-V2 config read
 
 - **AirPods / Beats passive BLE battery (#72):** Protocol facts follow [BatteryHub `28657dda1e152dc5f9390a00f3b9c127ed9c604c`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/28657dda1e152dc5f9390a00f3b9c127ed9c604c) (`src/drivers/airpods.rs`, `src/ble.rs`, GPL-3.0-or-later) and AirPodsDesktop `AppleCP.h` (MIT), independently implemented in X-Battery's lifecycle. A passive WinRT `BluetoothLEAdvertisementWatcher` starts only when an independently connected Apple audio device is present (`VID&0001004C` with `PID 0x20xx`, Apple AAP service `74EC2172-0BAD-4D01-8F77-997B2BE0722A`, or AirPods/Beats name; non-audio CoD and non-`0x20xx` Apple peripherals are excluded) and stops immediately when none remain or scan fails. Nothing is transmitted and no kernel driver is installed.
@@ -434,7 +466,7 @@ The adapter loads XInput 1.4 only from System32 on supported Windows 10/11 insta
 
 Endpoints now distinguish HID interfaces from XInput slots, preserving existing HID keys and protocol logic. XInput presence comes from API results rather than HID enumeration. Explicit no-battery evidence clears prior charge for wired and unknown types; a transient failure does not renew sample age. Display representatives 0/20/50/100 always carry ≈ and never enter exact-percentage notifications.
 
-XInput exposes neither model names nor persistent physical IDs. The adapter does not guess a slot's VID/PID or associate virtual controllers with HID devices. Preferences follow system slots; quick replacement and cross-protocol duplicate limitations are documented. Battery behavior has not undergone this project's hardware acceptance.
+The XInput battery API exposes no persistent physical ID. Only [Vader 5 Pro](#flydigi-vader-5-pro) uses the optional model identifier extension for filtering empty rows. Preferences follow system slots; quick replacement and cross-protocol duplicate limitations are documented. Battery behavior has not undergone this project's hardware acceptance.
 
 ## Sony INZONE battery
 

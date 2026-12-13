@@ -8,10 +8,22 @@ fn main() {
     assert!(vendor.is_dir(), "Missing vendor/mingw-import-libs");
     println!("cargo:rustc-link-search=native={}", vendor.display());
 
-    // Regenerate with: windres -O coff -I assets -i assets/app.rc -o assets/app.o
-    let icon = root.join("assets/app.o");
-    assert!(icon.is_file(), "Missing assets/app.o");
-    println!("cargo:rustc-link-arg={}", icon.display());
+    // The checked-in COFF resource object embeds the application manifest for
+    // GNU builds. For MSVC development builds, merge the source manifest as a
+    // linker input so Common Controls v6 is selected at process startup too.
+    let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    if msvc {
+        let manifest = root.join("assets/app.manifest");
+        println!("cargo:rustc-link-arg-bin=x-battery=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg-bin=x-battery=/MANIFESTINPUT:{}", manifest.display());
+    } else {
+        // app.o embeds the application manifest along with icons and version
+        // resources. MSVC must omit it or its stale manifest overrides the
+        // separate Common-Controls-v6 manifest input above.
+        let icon = root.join("assets/app.o");
+        assert!(icon.is_file(), "Missing assets/app.o");
+        println!("cargo:rustc-link-arg={}", icon.display());
+    }
 
     let version = std::env::var("ROG_BUILD_VERSION")
         .ok().filter(|v| !v.trim().is_empty())

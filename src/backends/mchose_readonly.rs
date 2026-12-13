@@ -72,7 +72,9 @@ fn reports_with(p: Protocol, mut proven: impl FnMut(u8, u16) -> bool) -> Vec<(u8
 }
 
 fn reports(api: &HidApi, i: &HidInterface) -> Vec<(u8, u16)> {
-    if !control(i) { return Vec::new(); }
+    // The measured A7 Pro has a dedicated link/identity check. Keep the
+    // generic 5253 fallback for the other receiver/descriptor variants.
+    if !control(i) || mchose_mouse::handles_a7_pro(api, i) { return Vec::new(); }
     let Some(d) = descriptor::Descriptor::open(api, i) else { return Vec::new(); };
     reports_with(protocol(i).unwrap(), |id, length| d.feature_byte_report(i, id, length))
 }

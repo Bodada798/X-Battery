@@ -363,6 +363,7 @@ pub fn collect_probe() -> Result<String, String> {
             super::backends::BackendId::AtkHfd => &super::backends::issue_devices::AtkHfd,
             super::backends::BackendId::RogSpeedNova => &super::backends::issue_devices::RogSpeedNova,
             super::backends::BackendId::HjsS1V2 => &super::backends::issue_devices::HjsS1V2,
+            super::backends::BackendId::NdiyN1 => &super::backends::ndiy_n1::NdiyN1,
         };
         let Ok(targets) = provider.discover(&api, &interfaces) else {
             let _ = writeln!(output, "{}: discovery-failed", backend.name());
@@ -385,7 +386,7 @@ fn append_probe_result(output: &mut String, target: &super::backends::Target,
     reading: Option<&super::backends::Snapshot>) {
     let source = match &target.endpoint {
         super::backends::Endpoint::Hid(i) => format!("{:04X}:{:04X}", i.vendor_id, i.product_id),
-        super::backends::Endpoint::XInput(slot) => format!("slot={}", slot + 1),
+        super::backends::Endpoint::XInput { slot, .. } => format!("slot={}", slot + 1),
     };
     let _ = writeln!(output, "{} {} result={}", target.backend.name(), source,
         match reading {

@@ -61,7 +61,7 @@ pub(super) fn mock_basic_snapshot(reading: &crate::device::DeviceReading) -> cra
             } else {
                 crate::backends::BackendId::Logitech
             },
-            endpoint: crate::backends::Endpoint::XInput(0),
+            endpoint: crate::backends::Endpoint::XInput { slot: 0, usb_id: None },
             address: 0,
             verified_identity: true,
             battery_source: crate::backends::BatterySource::Device,
