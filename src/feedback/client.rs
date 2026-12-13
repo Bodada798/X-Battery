@@ -234,7 +234,14 @@ struct StoredEntry {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct StoredReply { request_id: String, body: String }
+struct StoredReply {
+    request_id: String,
+    body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    app_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    diagnostics: Option<String>,
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -297,19 +304,24 @@ fn valid_device(device: &Device) -> bool {
         && device.model.as_ref().is_none_or(|v| text(v, 1, 120, false))
 }
 
+fn validate_diagnostics(value: &str) -> Result<(), String> {
+    if value.len() > 20 * 1024 || !text(value, 0, 20 * 1024, true) { return Err(invalid()); }
+    let lower = value.to_ascii_lowercase();
+    if ["serial:", "serial=", "path:", "path=", "alias:", "alias=", "config:",
+        "config=", r"\\?\", ":\\", "authorization:", "bearer "]
+        .iter().any(|marker| lower.contains(marker)) {
+        return Err(message("诊断摘要包含设备标识、路径或凭证，请重新生成摘要。",
+            "The diagnostic summary contains identifiers, paths or credentials. Generate a new summary."));
+    }
+    Ok(())
+}
+
 pub fn validate_details(draft: &Draft) -> Result<(), String> {
     if !matches!(draft.category.as_str(), "device" | "battery" | "dpi" | "other")
         || !valid_device(&draft.device) || !text(&draft.description, 5, 2000, true)
         || draft.images.len() > 3 { return Err(invalid()); }
     if let Some(value) = &draft.diagnostics {
-        if value.len() > 20 * 1024 || !text(value, 0, 20 * 1024, true) { return Err(invalid()); }
-        let lower = value.to_ascii_lowercase();
-        if ["serial:", "serial=", "path:", "path=", "alias:", "alias=", "config:",
-            "config=", r"\\?\", ":\\", "authorization:", "bearer "]
-            .iter().any(|marker| lower.contains(marker)) {
-            return Err(message("诊断摘要包含设备标识、路径或凭证，请重新生成摘要。",
-                "The diagnostic summary contains identifiers, paths or credentials. Generate a new summary."));
-        }
+        validate_diagnostics(value)?;
     }
     Ok(())
 }
@@ -522,10 +534,10 @@ fn wide(value: &str) -> Vec<u16> { value.encode_utf16().chain(Some(0)).collect()
 struct Internet(HINTERNET);
 impl Drop for Internet { fn drop(&mut self) { unsafe { WinHttpCloseHandle(self.0); } } }
 
-struct TransportFailure { message: String, retry_endpoint: bool }
+struct TransportFailure { message: String, retry_endpoint: bool, status: u32 }
 
 impl From<String> for TransportFailure {
-    fn from(message: String) -> Self { Self { message, retry_endpoint: false } }
+    fn from(message: String) -> Self { Self { message, retry_endpoint: false, status: 0 } }
 }
 
 struct Attempt { started: Instant, number: usize }
@@ -538,7 +550,7 @@ impl Attempt {
         crate::diagnostics::event("feedback_network_failed", &detail);
         #[cfg(test)]
         let _ = detail;
-        TransportFailure { message, retry_endpoint }
+        TransportFailure { message, retry_endpoint, status }
     }
 
     fn windows(&self, step: &str) -> TransportFailure {
@@ -557,19 +569,30 @@ fn option(handle: HINTERNET, key: u32, mut value: u32, attempt: &Attempt) -> Res
     } else { Ok(()) }
 }
 
-fn http(endpoint: &Endpoint, method: &str, route: &str, bearer: Option<&str>, body: &[u8])
-    -> Result<(u32, Vec<u8>), String> {
-    with_failover(endpoint, |endpoint, number| http_once(endpoint, method, route, bearer, body, number))
+fn http_raw(endpoint: &Endpoint, method: &str, route: &str, bearer: Option<&str>, body: &[u8])
+    -> Result<(u32, Vec<u8>), TransportFailure> {
+    with_failover_raw(endpoint, |endpoint, number| http_once(endpoint, method, route, bearer, body, number))
 }
 
-fn with_failover<T>(endpoint: &Endpoint, mut send: impl FnMut(&Endpoint, usize) -> Result<T, TransportFailure>) -> Result<T, String> {
+fn http(endpoint: &Endpoint, method: &str, route: &str, bearer: Option<&str>, body: &[u8])
+    -> Result<(u32, Vec<u8>), String> {
+    http_raw(endpoint, method, route, bearer, body).map_err(|error| error.message)
+}
+
+fn with_failover_raw<T>(endpoint: &Endpoint, mut send: impl FnMut(&Endpoint, usize) -> Result<T, TransportFailure>)
+    -> Result<T, TransportFailure> {
     match send(endpoint, 1) {
         Ok(value) => Ok(value),
         Err(error) if error.retry_endpoint && Some(endpoint) == parse_endpoint(DEFAULT_ENDPOINT).as_ref() => {
-            send(&parse_endpoint(LEGACY_ENDPOINT).unwrap(), 2).map_err(|error| error.message)
+            send(&parse_endpoint(LEGACY_ENDPOINT).unwrap(), 2)
         }
-        Err(error) => Err(error.message),
+        Err(error) => Err(error),
     }
+}
+
+#[cfg(test)]
+fn with_failover<T>(endpoint: &Endpoint, send: impl FnMut(&Endpoint, usize) -> Result<T, TransportFailure>) -> Result<T, String> {
+    with_failover_raw(endpoint, send).map_err(|error| error.message)
 }
 
 fn http_once(endpoint: &Endpoint, method: &str, route: &str, bearer: Option<&str>, body: &[u8], number: usize)
@@ -883,7 +906,12 @@ fn validate_history(history: &History) -> Result<(), String> {
                 .is_some_and(|(n, url)| issue_url(n, url) && numbers.insert(n)) => (),
             _ => return Err(damaged()),
         }
-        let valid_reply = |r: &StoredReply| uuid(&r.request_id) && text(&r.body, 1, 2000, true);
+        let valid_reply = |r: &StoredReply| {
+            uuid(&r.request_id)
+                && text(&r.body, 1, 2000, true)
+                && r.app_version.as_deref().is_none_or(valid_version)
+                && r.diagnostics.as_deref().is_none_or(|d| validate_diagnostics(d).is_ok())
+        };
         if entry.pending_reply.as_ref().is_some_and(|r| !valid_reply(r))
             || entry.last_reply.as_ref().is_some_and(|r| !valid_reply(&r.request)
                 || !valid_receipt(entry.number.unwrap_or_default(), &r.receipt))
@@ -1262,21 +1290,71 @@ pub fn refresh(number: u64) -> Result<Thread, String> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ReplyRequest<'a> { schema: u8, request_id: &'a str, body: &'a str }
+struct ReplyRequest<'a> {
+    schema: u8,
+    request_id: &'a str,
+    body: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app_version: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    diagnostics: Option<&'a str>,
+}
 
-pub fn reply(number: u64, body: &str) -> Result<ReplyReceipt, String> {
+fn send_reply_payload(
+    pending_reply: &StoredReply,
+    mut send: impl FnMut(&[u8]) -> Result<(u32, Vec<u8>), TransportFailure>,
+) -> Result<(u32, Vec<u8>), String> {
+    let has_extras = pending_reply.app_version.is_some() || pending_reply.diagnostics.is_some();
+    let payload = serde_json::to_vec(&ReplyRequest {
+        schema: 1,
+        request_id: &pending_reply.request_id,
+        body: &pending_reply.body,
+        app_version: pending_reply.app_version.as_deref(),
+        diagnostics: pending_reply.diagnostics.as_deref(),
+    })
+    .map_err(|_| invalid())?;
+    match send(&payload) {
+        Ok(response) => Ok(response),
+        // 兼容尚未升级的反馈中继：若因附加字段返回 HTTP 400，则用同一 requestId 降级重试纯文本补充。
+        Err(error) if error.status == 400 && has_extras => {
+            let plain = serde_json::to_vec(&ReplyRequest {
+                schema: 1,
+                request_id: &pending_reply.request_id,
+                body: &pending_reply.body,
+                app_version: None,
+                diagnostics: None,
+            })
+            .map_err(|_| invalid())?;
+            send(&plain).map_err(|fallback_error| fallback_error.message)
+        }
+        Err(error) => Err(error.message),
+    }
+}
+
+/// 发送反馈补充信息，可选附带当前应用版本与匿名全机型诊断日志。
+pub fn reply_with_diagnostics(
+    number: u64,
+    body: &str,
+    app_version: Option<&str>,
+    diagnostics: Option<&str>,
+) -> Result<ReplyReceipt, String> {
     let endpoint = required_endpoint()?;
     if !valid_number(number) || !text(body, 1, 2000, true) { return Err(invalid()); }
+    let app_version = app_version.filter(|version| valid_version(version));
+    let diagnostics = diagnostics
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && validate_diagnostics(value).is_ok());
     let stored = with_history(true, |history| {
         let entry = history.entries.iter_mut().find(|e| e.status == Status::Completed && e.number == Some(number))
             .ok_or_else(|| message("当前设备没有这条反馈的跟进验证信息。", "This computer has no verification key for that feedback."))?;
-        prepare_reply(entry, body)?;
+        prepare_reply_with(entry, body, app_version, diagnostics)?;
         Ok(entry.clone())
     })?;
     let pending_reply = stored.pending_reply.as_ref().ok_or_else(damaged)?;
-    let payload = serde_json::to_vec(&ReplyRequest { schema: 1, request_id: &pending_reply.request_id,
-        body: &pending_reply.body }).map_err(|_| invalid())?;
-    let (status, bytes) = http(&endpoint, "POST", &format!("/feedback/{number}/replies"), Some(&stored.reply_key), &payload)?;
+    let route = format!("/feedback/{number}/replies");
+    let (status, bytes) = send_reply_payload(pending_reply, |payload| {
+        http_raw(&endpoint, "POST", &route, Some(&stored.reply_key), payload)
+    })?;
     if rejected(status, &bytes) {
         with_history(true, |history| {
             let entry = history.entries.iter_mut().find(|e| e.request_id == stored.request_id).ok_or_else(damaged)?;
@@ -1300,14 +1378,29 @@ pub fn reply(number: u64, body: &str) -> Result<ReplyReceipt, String> {
     Ok(receipt)
 }
 
+#[cfg(test)]
 fn prepare_reply(entry: &mut StoredEntry, body: &str) -> Result<(), String> {
+    prepare_reply_with(entry, body, None, None)
+}
+
+fn prepare_reply_with(
+    entry: &mut StoredEntry,
+    body: &str,
+    app_version: Option<&str>,
+    diagnostics: Option<&str>,
+) -> Result<(), String> {
     if let Some(pending) = &entry.pending_reply {
         if pending.body != body { return Err(message("上一条补充回复还没确认送达，请先重试发送原内容。",
             "Your previous reply is still awaiting confirmation. Retry sending it first.")); }
     } else {
         // Only an unfinished operation is a retry. After confirmation, a new
         // user action creates another reply even when its text is identical.
-        entry.pending_reply = Some(StoredReply { request_id: new_uuid()?, body: body.into() });
+        entry.pending_reply = Some(StoredReply {
+            request_id: new_uuid()?,
+            body: body.into(),
+            app_version: app_version.map(Into::into),
+            diagnostics: diagnostics.map(Into::into),
+        });
         entry.updated_at = now().max(entry.updated_at);
     }
     Ok(())
@@ -1329,7 +1422,10 @@ fn complete_reply(entry: &mut StoredEntry, stored: &StoredEntry, pending: &Store
     if entry.pending_reply.as_ref().is_some_and(|r| r.request_id == pending.request_id && r.body == pending.body) {
         let mut receipt = receipt.clone();
         receipt.url = format!("{REPOSITORY}/issues/{}#issuecomment-{}", entry.number.unwrap(), receipt.id);
-        entry.last_reply = Some(FinishedReply { request: pending.clone(), receipt });
+        let mut saved_request = pending.clone();
+        // 已送达的补充记录不再保留大段诊断正文，控制本地加密历史体积。
+        saved_request.diagnostics = None;
+        entry.last_reply = Some(FinishedReply { request: saved_request, receipt });
         entry.pending_reply = None;
         entry.updated_at = now().max(entry.updated_at);
     } else if !entry.last_reply.as_ref().is_some_and(|r| r.request.request_id == pending.request_id
@@ -1598,7 +1694,7 @@ mod tests {
         let mut visits = Vec::new();
         let result = with_failover(&endpoint, |endpoint, attempt| {
             visits.push((endpoint.host.clone(), body.clone()));
-            if attempt == 1 { Err(TransportFailure { message: "timeout".into(), retry_endpoint: true }) }
+            if attempt == 1 { Err(TransportFailure { message: "timeout".into(), retry_endpoint: true, status: 0 }) }
             else { Ok(201) }
         }).unwrap();
         assert_eq!(result, 201);
@@ -1609,7 +1705,7 @@ mod tests {
             let mut calls = 0;
             let result: Result<(), _> = with_failover(&endpoint, |_, _| {
                 calls += 1;
-                Err(TransportFailure { message: "denied".into(), retry_endpoint })
+                Err(TransportFailure { message: "denied".into(), retry_endpoint, status: 403 })
             });
             assert!(result.is_err());
             assert_eq!(calls, 1);
@@ -1820,7 +1916,8 @@ mod tests {
         old.status = Status::Completed;
         old.number = Some(42);
         old.url = Some(format!("{LEGACY_REPOSITORY}/issues/42"));
-        let request = StoredReply { request_id: REQUEST.into(), body: "Additional device information".into() };
+        let request = StoredReply { request_id: REQUEST.into(), body: "Additional device information".into(),
+            app_version: None, diagnostics: None };
         old.last_reply = Some(FinishedReply {
             request: request.clone(),
             receipt: ReplyReceipt { id: 7, url: format!("{LEGACY_REPOSITORY}/issues/42#issuecomment-7"),
@@ -1982,7 +2079,8 @@ mod tests {
     fn failed_reply_reuses_saved_body_and_success_cannot_be_recorded_for_another_issue() {
         let mut entry = stored(); entry.status = Status::Completed;
         entry.number = Some(42); entry.url = Some(format!("{REPOSITORY}/issues/42"));
-        entry.pending_reply = Some(StoredReply { request_id: "12345678-1234-4234-9234-123456789abc".into(), body: "More details".into() });
+        entry.pending_reply = Some(StoredReply { request_id: "12345678-1234-4234-9234-123456789abc".into(), body: "More details".into(),
+            app_version: None, diagnostics: None });
         let original = entry.clone();
         prepare_reply(&mut entry, "More details").unwrap();
         assert_eq!(entry.pending_reply.as_ref().unwrap().request_id, original.pending_reply.as_ref().unwrap().request_id);
@@ -2003,7 +2101,8 @@ mod tests {
     fn same_text_after_a_completed_reply_starts_a_new_operation() {
         let mut entry = stored(); entry.status = Status::Completed;
         entry.number = Some(42); entry.url = Some(format!("{REPOSITORY}/issues/42"));
-        entry.pending_reply = Some(StoredReply { request_id: "12345678-1234-4234-9234-123456789abc".into(), body: "还是不行".into() });
+        entry.pending_reply = Some(StoredReply { request_id: "12345678-1234-4234-9234-123456789abc".into(), body: "还是不行".into(),
+            app_version: None, diagnostics: None });
         let first = entry.clone();
         let first_pending = first.pending_reply.as_ref().unwrap();
         let receipt = ReplyReceipt { id: 7, url: format!("{REPOSITORY}/issues/42#issuecomment-7"),
@@ -2033,7 +2132,8 @@ mod tests {
     fn only_explicit_terminal_rejection_releases_the_exact_pending_reply() {
         let mut entry = stored(); entry.status = Status::Completed;
         entry.number = Some(42); entry.url = Some(format!("{REPOSITORY}/issues/42"));
-        entry.pending_reply = Some(StoredReply { request_id: "12345678-1234-4234-9234-123456789abc".into(), body: "Original reply".into() });
+        entry.pending_reply = Some(StoredReply { request_id: "12345678-1234-4234-9234-123456789abc".into(), body: "Original reply".into(),
+            app_version: None, diagnostics: None });
         let original = entry.clone();
         let pending = original.pending_reply.as_ref().unwrap();
         let terminal = br#"{"error":{"code":"github_rejected","retryable":false,"message":"not displayed"}}"#;
@@ -2325,5 +2425,64 @@ mod tests {
         assert!(validate_history(&batch).is_ok());
         entry.request_id = new_uuid().unwrap();
         let _ = entry;
+    }
+
+    #[test]
+    fn follow_up_reply_preserves_diagnostics_across_retries_and_falls_back_on_legacy_400() {
+        let mut entry = stored();
+        entry.status = Status::Completed;
+        entry.number = Some(98);
+        entry.url = Some(format!("{REPOSITORY}/issues/98"));
+
+        // 首次准备补充回复时保存版本与匿名诊断，同文重试保持相同 requestId 与诊断指纹。
+        prepare_reply_with(&mut entry, "升级后补充日志", Some("1.5.26"), Some("App: X-Battery 1.5.26\nVID/PID: 1D57:FA65")).unwrap();
+        let first = entry.pending_reply.clone().unwrap();
+        assert_eq!(first.app_version.as_deref(), Some("1.5.26"));
+        assert!(first.diagnostics.as_deref().unwrap().contains("1D57:FA65"));
+        assert!(validate_history(&History { schema: 1, entries: vec![entry.clone()] }).is_ok());
+
+        // 同文重试不会覆盖既有诊断或更换 requestId。
+        prepare_reply_with(&mut entry, "升级后补充日志", Some("1.5.27"), Some("App: X-Battery 1.5.27")).unwrap();
+        let second = entry.pending_reply.as_ref().unwrap();
+        assert_eq!(second.request_id, first.request_id);
+        assert_eq!(second.app_version, first.app_version);
+        assert_eq!(second.diagnostics, first.diagnostics);
+
+        // 当远端中继返回 400（旧版不识别附加字段）时，自动降级为纯文本补充并复用 requestId。
+        let mut sent_payloads = Vec::new();
+        let (status, _) = send_reply_payload(&first, |bytes| {
+            sent_payloads.push(serde_json::from_slice::<serde_json::Value>(bytes).unwrap());
+            if sent_payloads.len() == 1 {
+                Err(TransportFailure { message: http_error(400), retry_endpoint: false, status: 400 })
+            } else {
+                Ok((201, b"{}".to_vec()))
+            }
+        }).unwrap();
+        assert_eq!(status, 201);
+        assert_eq!(sent_payloads.len(), 2);
+        assert_eq!(sent_payloads[0]["appVersion"], "1.5.26");
+        assert!(sent_payloads[0]["diagnostics"].as_str().unwrap().contains("1D57:FA65"));
+        assert_eq!(sent_payloads[1]["requestId"], sent_payloads[0]["requestId"]);
+        assert!(sent_payloads[1].get("appVersion").is_none());
+        assert!(sent_payloads[1].get("diagnostics").is_none());
+
+        // 完成后丢弃 last_reply 中冗余的诊断文本。
+        let original = entry.clone();
+        let receipt = ReplyReceipt {
+            id: 501,
+            url: format!("{REPOSITORY}/issues/98#issuecomment-501"),
+            created_at: "2026-12-13T14:00:00Z".into(),
+        };
+        complete_reply(&mut entry, &original, &first, &receipt).unwrap();
+        assert!(entry.pending_reply.is_none());
+        assert!(entry.last_reply.as_ref().unwrap().request.diagnostics.is_none());
+        assert_eq!(entry.last_reply.as_ref().unwrap().request.app_version.as_deref(), Some("1.5.26"));
+
+        // 旧版无新字段的 StoredReply JSON 反序列化仍然兼容。
+        let legacy: StoredReply = serde_json::from_str(
+            r#"{"requestId":"12345678-1234-4234-9234-123456789abc","body":"旧版回复"}"#
+        ).unwrap();
+        assert!(legacy.app_version.is_none());
+        assert!(legacy.diagnostics.is_none());
     }
 }

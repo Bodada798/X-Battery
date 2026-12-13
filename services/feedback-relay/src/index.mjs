@@ -16,7 +16,9 @@ export default {
     try {
       configuration(env);
       const url = new URL(request.url);
-      if (url.pathname === "/health" && request.method === "GET") return json({ status: "ok", schema: 1, captureAttachments: true });
+      if (url.pathname === "/health" && request.method === "GET") {
+        return json({ status: "ok", schema: 1, captureAttachments: true, replyDiagnostics: true });
+      }
       if (/^\/attachments\/[a-f0-9]{48}$/.test(url.pathname) && ["GET", "HEAD"].includes(request.method)) {
         const item = await env.ATTACHMENTS.get(url.pathname.slice(1));
         if (!item) throw new HttpError(404, "not_found", "Attachment not found.");
@@ -127,7 +129,7 @@ export class FeedbackCoordinator {
       const stored = await this.storage.get(`issue:${number}`);
       if (!stored || !constantEqual(stored.owner, owner)) throw new HttpError(403, "forbidden", "This reply key does not match the feedback.");
       if (request.method === "POST" && match[2]) {
-        const data = await reply(await readJson(request, 20_000, 30_000, admission.reserve));
+        const data = await reply(await readJson(request, 40_000, 30_000, admission.reserve));
         return await this.exclusive(`issue:${number}`, () => this.submitReply(number, data, key, owner, ip));
       }
       if (request.method === "GET" && !match[2]) {
@@ -248,8 +250,23 @@ export class FeedbackCoordinator {
     } else {
       await this.limits([[`reply:${number}`, 20, DAY], [`reply-ip:${ip}`, 60, DAY], ["reply:global", 1000, DAY]]);
       const marker = `<!-- r-battery-reply:${await digestSecret(this.env.FEEDBACK_SECRET, "comment", `${number}:${data.requestId}`)} -->`;
+      const header = data.appVersion
+        ? `**反馈者补充**（应用版本：${publicText(data.appVersion, replyKey)}）`
+        : "**反馈者补充**";
+      const sections = [header, publicText(data.body, replyKey)];
+      if (data.diagnostics) {
+        // 补充回复附带的匿名诊断日志同样默认折叠，保持议题讨论区清爽可读。
+        sections.push(
+          `### 补充诊断信息\n\n<details>\n<summary>展开查看补充诊断信息</summary>\n\n${diagnosticText(data.diagnostics, replyKey)}\n\n</details>`
+        );
+      }
+      sections.push(marker);
+      const rendered = sections.join("\n\n");
+      if (encoder.encode(rendered).byteLength > 60_000) {
+        throw new HttpError(400, "rendered_too_large", "Rendered reply is too large. Shorten the reply or diagnostics.");
+      }
       record = { kind: "reply", state: "prepared", number, owner, fingerprint: data.fingerprint, marker,
-        body: `**反馈者补充**\n\n${publicText(data.body, replyKey)}\n\n${marker}`,
+        body: rendered,
         createdAt: this.now(), nextCheckAt: 0, checks: 0 };
       await this.storage.put(recordKey, record);
     }

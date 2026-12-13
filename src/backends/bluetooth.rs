@@ -1,6 +1,9 @@
 //! Windows-connected Classic Bluetooth and BLE / GATT devices whose battery is exposed via PnP.
 use super::*;
-use crate::win32::{FreeLibrary, GetProcAddress, Handle};
+use crate::win32::{
+    FreeLibrary, GetProcAddress, Handle, SetupDiEnumDeviceInfo,
+    SetupDiGetDeviceRegistryPropertyW, SpDevInfoData,
+};
 use std::{
     collections::{BTreeSet, HashMap},
     ffi::c_void,
@@ -131,14 +134,6 @@ const HID_DEVICE_INTERFACE: crate::win32::Guid = crate::win32::Guid {
 };
 
 #[repr(C)]
-struct SpDevInfoData {
-    cb_size: u32,
-    class_guid: GUID,
-    dev_inst: u32,
-    reserved: usize,
-}
-
-#[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct BluetoothSearchParams {
     dw_size: u32,
@@ -228,7 +223,6 @@ extern "system" {
 
 #[link(name = "setupapi")]
 extern "system" {
-    fn SetupDiEnumDeviceInfo(device_set: Handle, index: u32, device: *mut SpDevInfoData) -> i32;
     fn SetupDiGetDeviceInstanceIdW(
         device_set: Handle,
         device: *const SpDevInfoData,
@@ -245,15 +239,6 @@ extern "system" {
         size: u32,
         required: *mut u32,
         flags: u32,
-    ) -> i32;
-    fn SetupDiGetDeviceRegistryPropertyW(
-        device_set: Handle,
-        device: *const SpDevInfoData,
-        property: u32,
-        reg_type: *mut u32,
-        buffer: *mut u8,
-        size: u32,
-        required: *mut u32,
     ) -> i32;
 }
 

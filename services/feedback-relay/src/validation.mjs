@@ -201,9 +201,28 @@ export async function feedback(value) {
 }
 
 export async function reply(value) {
-  object(value, "reply", ["schema", "requestId", "body"]);
+  object(value, "reply", ["schema", "requestId", "body", "appVersion", "diagnostics"]);
   if (value.schema !== 1) invalid("schema must be 1.");
   const requestId = uuid(value.requestId);
   const body = text(value.body, "body", 1, 2000, true);
-  return { requestId, body, fingerprint: await sha256(body) };
+  let appVersion;
+  if (value.appVersion !== undefined) {
+    appVersion = text(value.appVersion, "appVersion", 1, 40);
+    if (!/^[0-9A-Za-z.+_-]+$/.test(appVersion)) invalid("Invalid appVersion.");
+  }
+  let diagnostics;
+  if (value.diagnostics !== undefined) {
+    diagnostics = text(value.diagnostics, "diagnostics", 0, MAX_DIAGNOSTICS_BYTES, true);
+    if (encoder.encode(diagnostics).byteLength > MAX_DIAGNOSTICS_BYTES) invalid("diagnostics exceeds 20 KiB.");
+  }
+  const fingerprint = appVersion === undefined && diagnostics === undefined
+    ? await sha256(body)
+    : await sha256(JSON.stringify({ body, appVersion: appVersion ?? null, diagnostics: diagnostics ?? null }));
+  return {
+    requestId,
+    body,
+    ...(appVersion !== undefined ? { appVersion } : {}),
+    ...(diagnostics !== undefined ? { diagnostics } : {}),
+    fingerprint,
+  };
 }

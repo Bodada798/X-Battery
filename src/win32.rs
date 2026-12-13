@@ -214,6 +214,12 @@ extern "system" {
     pub fn GetCurrentProcess() -> Handle;
     /// 传 `-1, -1` 让系统把工作集里的页尽量换出（`EmptyWorkingSet` 的内核实现）。
     pub fn SetProcessWorkingSetSize(process: Handle, min: usize, max: usize) -> i32;
+
+    // 虚拟串口控制（Sony INZONE H9 一代 USB CDC 电量查询）
+    pub fn GetCommState(h: Handle, dcb: *mut winapi::um::winbase::DCB) -> i32;
+    pub fn SetCommState(h: Handle, dcb: *mut winapi::um::winbase::DCB) -> i32;
+    pub fn SetCommTimeouts(h: Handle, timeouts: *mut winapi::um::winbase::COMMTIMEOUTS) -> i32;
+    pub fn PurgeComm(h: Handle, flags: u32) -> i32;
 }
 
 /// 对无文本输入功能的子窗口（任务栏电量条、托盘快捷面板）解除输入法关联，
@@ -815,6 +821,8 @@ impl Default for SpDevInfoData {
     }
 }
 
+pub const SPDRP_FRIENDLYNAME: u32 = 0x0000_000C;
+
 #[link(name = "setupapi")]
 extern "system" {
     pub fn SetupDiGetClassDevsW(
@@ -823,6 +831,22 @@ extern "system" {
         parent: Handle,
         flags: u32,
     ) -> Handle;
+
+    pub fn SetupDiEnumDeviceInfo(
+        dev_info: Handle,
+        member_index: u32,
+        dev_info_data: *mut SpDevInfoData,
+    ) -> i32;
+
+    pub fn SetupDiGetDeviceRegistryPropertyW(
+        dev_info: Handle,
+        dev_info_data: *const SpDevInfoData,
+        property: u32,
+        property_reg_data_type: *mut u32,
+        property_buffer: *mut u8,
+        property_buffer_size: u32,
+        required_size: *mut u32,
+    ) -> i32;
 
     pub fn SetupDiEnumDeviceInterfaces(
         dev_info: Handle,

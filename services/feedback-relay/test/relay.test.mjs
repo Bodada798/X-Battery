@@ -1039,7 +1039,7 @@ test("health advertises capture attachments without contacting GitHub", async ()
   const state = setup();
   const result = await worker.fetch(request("/health"), state.env);
   assert.equal(result.status, 200);
-  assert.deepEqual(await result.json(), { status: "ok", schema: 1, captureAttachments: true });
+  assert.deepEqual(await result.json(), { status: "ok", schema: 1, captureAttachments: true, replyDiagnostics: true });
   assert.equal(state.github.calls.length, 0);
 });
 
@@ -1678,4 +1678,53 @@ test("a failed final cleanup checkpoint remains terminal and deletion can be rep
   state.advance(60000);
   await state.coordinator.alarm();
   assert.deepEqual((await state.storage.get(`request:${UUID}`)).attachments, []);
+});
+
+test("follow-up replies accept optional appVersion and folded diagnostics while preserving redaction and conflict checks", async () => {
+  const s = setup();
+  await s.coordinator.fetch(request("/feedback", body()));
+  const health = await worker.fetch(new Request("https://feedback.example.org/health"), s.env);
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).replyDiagnostics, true);
+
+  const replyId = "d83fa958-d7e7-4d62-b4a0-0cd896c99eb8";
+  const payload = {
+    schema: 1,
+    requestId: replyId,
+    body: `补充说明 @maintainer ${KEY}`,
+    appVersion: "1.5.26",
+    diagnostics: `App: X-Battery 1.5.26\nVID/PID: 1D57:FA65\nsecret=${KEY}\n\`\`\`\n@everyone`,
+  };
+  const created = await s.coordinator.fetch(request("/feedback/123/replies", payload, { key: KEY }));
+  assert.equal(created.status, 201);
+  const replay = await s.coordinator.fetch(request("/feedback/123/replies", payload, { key: KEY }));
+  assert.equal(replay.status, 200);
+  assert.equal(s.github.comments.length, 1);
+
+  const rendered = s.github.comments[0].body;
+  assert.ok(rendered.includes("**反馈者补充**（应用版本：1\\.5\\.26）"));
+  assert.ok(rendered.includes("### 补充诊断信息\n\n<details>\n<summary>展开查看补充诊断信息</summary>\n\n"));
+  assert.ok(rendered.includes("VID/PID: 1D57:FA65"));
+  assert.ok(rendered.includes("\n\n</details>"));
+  assert.ok(!rendered.includes(KEY));
+  assert.ok(!rendered.includes("@maintainer"));
+
+  // 修改 diagnostics 或 appVersion 使用同一 requestId 必须返回 409 冲突。
+  assert.equal(
+    (await s.coordinator.fetch(request("/feedback/123/replies", { ...payload, diagnostics: "changed" }, { key: KEY }))).status,
+    409
+  );
+  assert.equal(
+    (await s.coordinator.fetch(request("/feedback/123/replies", { ...payload, appVersion: "1.5.27" }, { key: KEY }))).status,
+    409
+  );
+
+  // 非法版本号与超限诊断（> 20 KiB）必须在写 GitHub 前被 400 拒绝。
+  for (const bad of [
+    { schema: 1, requestId: "e83fa958-d7e7-4d62-b4a0-0cd896c99eb9", body: "ok", appVersion: "1.5 / bad" },
+    { schema: 1, requestId: "f83fa958-d7e7-4d62-b4a0-0cd896c99eba", body: "ok", diagnostics: "中".repeat(7000) },
+  ]) {
+    assert.equal((await s.coordinator.fetch(request("/feedback/123/replies", bad, { key: KEY }))).status, 400);
+  }
+  assert.equal(s.github.comments.length, 1);
 });

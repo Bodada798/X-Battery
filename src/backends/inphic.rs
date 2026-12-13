@@ -86,14 +86,46 @@ fn discover_with(interfaces: &[HidInterface], mut prove: impl FnMut(&HidInterfac
     candidates(interfaces).into_iter().filter(|interface| prove(interface)).map(target).collect()
 }
 
+/// 依据英菲克网页驱动公开表（BrimDeck `ab230702`）映射 `1D57:FA65 / FF00:0001` 推送帧的型号字节。
+fn model_name(code: u8) -> Option<&'static str> {
+    match code {
+        0x71 => Some("INPHIC IN10 Pro"),
+        0x76 | 0x79 => Some("INPHIC ZHEN"),
+        0x77 => Some("INPHIC IN9 PRO V2"),
+        0x78 => Some("INPHIC IN10"),
+        0x90 => Some("INPHIC IN9 Ultra"),
+        _ => None,
+    }
+}
+
+fn parse_frame(frame: &[u8]) -> Option<(&'static str, Battery)> {
+    if frame.len() != usize::from(LENGTH)
+        || frame[0] != REPORT_ID
+        || !matches!(frame[2], 0x40 | 0x41)
+        || frame[4] > 100
+    {
+        return None;
+    }
+    let name = model_name(frame[1])?;
+    Some((
+        name,
+        Battery {
+            percent: Some(frame[4]),
+            estimated_percent: None,
+            approximate: false,
+            charging: match frame[3] {
+                1 => Some(false),
+                3 => Some(true),
+                _ => None,
+            },
+            voltage_mv: None,
+            level: None,
+        },
+    ))
+}
+
 fn battery(frame: &[u8]) -> Option<Battery> {
-    if frame.len() != usize::from(LENGTH) || frame[..3] != [REPORT_ID, 0x76, 0x41]
-        || frame[4] > 100 { return None; }
-    Some(Battery {
-        percent: Some(frame[4]), estimated_percent: None, approximate: false,
-        charging: match frame[3] { 1 => Some(false), 3 => Some(true), _ => None },
-        voltage_mv: None, level: None,
-    })
+    parse_frame(frame).map(|(_, battery)| battery)
 }
 
 fn receive_with(mut remaining: impl FnMut() -> Option<Duration>,
@@ -144,19 +176,21 @@ fn read_with(original: &Target, interfaces: &[HidInterface],
     let response = receive(interface);
     let received = Instant::now();
     let frame = response.as_ref().ok().and_then(|frame| frame.as_deref());
-    let sample = frame.and_then(battery);
+    let parsed = frame.and_then(parse_frame);
     trace::record_sample(interface, BackendId::Inphic, "passive-battery", u16::from(REPORT_ID), 0,
         0, frame.map_or(0, <[u8]>::len), started,
-        match (frame, &sample) {
+        match (frame, &parsed) {
             (_, Some(_)) => trace::Outcome::Ok,
             (Some(_), None) => trace::Outcome::InvalidData,
             (None, None) => trace::Outcome::NoReply,
-        }, sample.as_ref().map(|_| received));
+        }, parsed.as_ref().map(|_| received));
     let _ = response?;
-    let battery = sample.ok_or(UNAVAILABLE)?;
+    let (name, battery) = parsed.ok_or(UNAVAILABLE)?;
     if !prove(interface) { return Err(UNAVAILABLE.into()); }
+    let mut resolved = target(interface);
+    resolved.name = name.into();
     Ok(Snapshot {
-        target: target(interface), battery: Some(battery), battery_at: Some(received),
+        target: resolved, battery: Some(battery), battery_at: Some(received),
         connected: true, battery_unavailable: false,
         dpi: Dpi::default(), polling_rate: Default::default(),
  sensor_mode: Default::default(),
@@ -246,10 +280,25 @@ mod tests {
         extended.push(0);
         assert!(battery(&extended).is_none());
         assert!(battery(&[0; 5]).is_none());
-        for offset in 0..3 {
+        for (offset, bad) in [(0, 2), (1, 0x75), (1, 0x30), (2, 0x42), (2, 0x3f)] {
             let mut frame = DISCHARGING;
-            frame[offset] ^= 1;
+            frame[offset] = bad;
             assert!(battery(&frame).is_none());
+        }
+        // #98: IN10 等同接收器型号与 0x40/0x41 事件均应正常解码并更新显示名。
+        let interface = interface("in10");
+        for (code, event, expected_name) in [
+            (0x78, 0x40, "INPHIC IN10"),
+            (0x78, 0x41, "INPHIC IN10"),
+            (0x71, 0x40, "INPHIC IN10 Pro"),
+            (0x77, 0x41, "INPHIC IN9 PRO V2"),
+            (0x79, 0x40, "INPHIC ZHEN"),
+            (0x90, 0x41, "INPHIC IN9 Ultra"),
+        ] {
+            let snap = read_frame(&interface, &[REPORT_ID, code, event, 1, 73]);
+            assert_eq!(snap.target.name, expected_name);
+            assert_eq!(snap.target.key, target(&interface).key);
+            assert_eq!(snap.battery.unwrap().percent, Some(73));
         }
         for value in 101..=255 {
             let mut frame = DISCHARGING;

@@ -149,14 +149,13 @@ fn valid_offline_charging_and_full_replies_never_probe_an_alternate() {
 }
 
 #[test]
-fn old_firmware_sends_no_battery_queries_to_either_collection() {
+fn firmware_version_never_blocks_readonly_battery_query() {
     let primary = interface("one", 0xff90);
-    for version in 0..8 {
-        assert!(read_pro_with(&primary, Some(version), || panic!("old firmware fallback"),
-            |_, _, _| panic!("old firmware battery query")).is_err());
-    }
-    for version in [None, Some(8), Some(123)] {
-        assert!(read_pro_with(&primary, version, || panic!("unexpected fallback"),
-            |_, _, _| Some(reply(60, 2))).is_ok());
+    for version in [None, Some(0), Some(7), Some(8), Some(123)] {
+        assert_eq!(
+            read_pro_with(&primary, version, || panic!("unexpected fallback"),
+                |_, _, _| Some(reply(60, 2))).unwrap(),
+            Reading::Level { percent: 60, charging: false }
+        );
     }
 }

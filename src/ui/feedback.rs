@@ -1150,7 +1150,21 @@ impl Controls {
                     );
                     y += 28.0;
                     self.edit(self.reply.handle, R::new(25.0, y, 610.0, 118.0));
-                    y += 138.0;
+                    y += 126.0;
+                    self.label(
+                        text(
+                            "发送补充时会自动附带当前所有设备的匿名诊断日志，方便排查。",
+                            "Sending a follow-up automatically includes anonymized diagnostics for all detected devices.",
+                        ),
+                        25.0,
+                        y,
+                        610.0,
+                        22.0,
+                        10.5,
+                        false,
+                        true,
+                    );
+                    y += 30.0;
                 }
             }
             View::Success => {
@@ -1876,8 +1890,20 @@ impl Controls {
                 }
                 let number = self.state.borrow().current.as_ref().and_then(|e| e.number);
                 if let Some(number) = number {
+                    // 优先拉取最新设备卡片快照，确保补充反馈附带的日志反映当前最新连接状态。
+                    let devices = self
+                        .snapshot_provider
+                        .as_ref()
+                        .map(|provider| provider())
+                        .unwrap_or_else(|| self.state.borrow().devices.clone());
                     self.work(Task::Reply, move || {
-                        let result = client::reply(number, &body);
+                        let diagnostics = std::panic::catch_unwind(|| build_reply_diagnostics(&devices)).ok();
+                        let result = client::reply_with_diagnostics(
+                            number,
+                            &body,
+                            Some(crate::gui::APP_VERSION),
+                            diagnostics.as_deref(),
+                        );
                         ResultMessage::Reply(number, draft, result)
                     });
                 }
@@ -2221,6 +2247,18 @@ impl Controls {
             self.rebuild();
         }
     }
+}
+
+/// 为补充反馈组装全机型匿名诊断日志（复用主反馈的白名单清单、全机型卡片摘要与近期协议 trace，严格限制在 20 KiB 内）。
+fn build_reply_diagnostics(devices: &[Candidate]) -> String {
+    let header = format!(
+        "App: X-Battery {}\nSystem: {}\nCaptured at (Unix ms): {}\nSource: follow-up reply\n",
+        crate::gui::APP_VERSION,
+        crate::feedback::system_version(),
+        crate::diagnostics::unix_millis(),
+    );
+    let inventory = crate::feedback::inventory::collect_for_devices(devices).report;
+    crate::feedback::with_inventory(&header, &inventory)
 }
 
 fn submit_feedback(draft: client::Draft, retry: Option<String>) -> ResultMessage {

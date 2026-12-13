@@ -34,6 +34,12 @@
 
 2026-12-13：一台 N1 通过 Windows 2.4G 接收器实测。命令行先后读到 73% 和 72%，修复后图形程序在启动当秒记录 72%，同次命令行读数一致。休眠重试、传输失败及两个型号 ID 的测试使用合成帧。未分别验收两种固件、真实零电量、充电变化、休眠唤醒及与官方驱动共存。
 
+## 1.5.26：英菲克 FA65 多型号、Sony INZONE H9 一代串口与 V9 PRO 传输回退（#98 / #95 / #94）
+
+- **英菲克 `1D57:FA65` 多型号被动报告（#98）**：依据 [BrimDeck `ab23070250955c2282cf473e4fb6257d8b13561e`](https://github.com/MoFeng2223/BrimDeck/blob/ab23070250955c2282cf473e4fb6257d8b13561e/src/BrimDeck.Core/DeviceProtocols.cs)（Apache-2.0，`InphicFa65Names`）与 #98 实机诊断记录。`src/backends/inphic.rs` 继续严格限定 `1D57:FA65 / FF00:0001 / 5/0/0` 的 5 字节被动 Input 报告（零写入），扩展型号字节白名单：`0x71`（INPHIC IN10 Pro）、`0x76`/`0x79`（INPHIC ZHEN）、`0x77`（INPHIC IN9 PRO V2）、`0x78`（INPHIC IN10）、`0x90`（INPHIC IN9 Ultra），同时接受事件字节 `0x40`/`0x41` 并动态展示对应型号名。
+- **Sony INZONE H9 一代 USB 虚拟串口（#95）**：依据 [BatteryHub `7295aaab8aefa655caa8b247e2269fdd315baeff`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/7295aaab8aefa655caa8b247e2269fdd315baeff) 的 `src/drivers/inzone.rs` 与 [Octans `498c9ba7`](https://github.com/s0ng1v/Octans/blob/498c9ba7/engine/sony_h9.c)（Issue #127，交叉引用 `janit88/InZoneH9Tray`）。当系统枚举到 `054C:0E53` 时，`src/backends/inzone.rs` 通过 Windows SetupAPI 查找属于 `VID_054C&PID_0E53` 的 USB CDC 虚拟 COM 口（460800 8N1、DTR/RTS 使能），发送与 H5/H9 II 同源的 12 字节裸 HCI 帧：依次执行只读链路查询（`0x21/0x01`，明确离线则直接返回离线）、状态初始化（`0x41/0x02`）与电量查询（`0x41/0x04`），严格校验事务号（TID ≥ 2）与累加和，不发送任何设置或音效写入命令。
+- **MCHOSE V9 PRO `291D:385D` 版本门禁解除与 `SET_REPORT` 回退（#94）**：`src/backends/headset.rs` 对 `MchoseV9Pro` 保留固件版本查询（用于诊断 trace），不再因版本低于 `0008` 硬性阻断只读电量查询；当中断输出 `WriteFile` 未收到回复时，有界回退一次控制传输 `HidD_SetOutputReport`（`SET_REPORT`）并等待对应回复。上述新增逻辑均已补齐合成单元测试，实机复测仍待对应反馈者验收。
+
 ## 1.5.25：上游已证实设备接入与 V9 PRO 兼容加固（#58 / #86 / #87 / #94）
 
 - **MCHOSE A7 Pro 接收器 `5253:1021`（#58）**：协议事实依据 [BatteryHub `7295aaab8aefa655caa8b247e2269fdd315baeff`](https://github.com/ferloom/Wireless-Device-Battery-Monitor/tree/7295aaab8aefa655caa8b247e2269fdd315baeff) 的 `src/drivers/mchose.rs`（GPL-3.0-or-later）与 [BrimDeck `ab23070250955c2282cf473e4fb6257d8b13561e`](https://github.com/MoFeng2223/BrimDeck/blob/ab23070250955c2282cf473e4fb6257d8b13561e/src/BrimDeck.Core/DeviceProtocols.cs)（Apache-2.0，明确记录 `5253:1021` 为 MCHOSE A7 2.4G 接收器），复用现有只读反码 Feature 路径（`src/backends/mchose_readonly.rs`）。限定 `5253:1021 / FF01:0001 / feature_len=65`，逐报告证明 `0x12/65` 与 `0x11/21` 后仅发只读状态查询 `06`（反码 `F9`），校验反码 VID 为 `5253/3837`、非零/非 `FFFF` 型号与 `1..=100` 电量；不开放 DPI/回报率写入，与 `mchose_mouse.rs`（`5253:1020/1011`）互斥。

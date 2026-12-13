@@ -134,15 +134,12 @@ fn pro_fallback_with(primary: &HidInterface, interfaces: &[HidInterface],
         .then(|| (*alternate).clone())
 }
 
-fn read_pro_with(primary: &HidInterface, version: Option<u16>,
+fn read_pro_with(primary: &HidInterface, _version: Option<u16>,
     fallback: impl FnOnce() -> Option<HidInterface>,
     mut exchange: impl FnMut(&HidInterface, &[u8], u32) -> Option<Vec<u8>>,
 ) -> Result<Reading, String> {
-    if version.is_some_and(|version| version < 8) {
-        return Err(crate::i18n::translate("接收器固件低于 0008").into());
-    }
-    // At most three bounded, read-only exchanges. Try the primary twice for
-    // the receiver's dropped requests, then the separately proven sibling once.
+    // 固件版本查询仅用于诊断记录，不再因 `< 8` 硬阻断只读电量查询（上游 BatteryHub /
+    // HeadsetControl / VigilWatt 均直接尝试 55 65 01，避免版本编码差异误杀真机）。
     for _ in 0..2 {
         if let Some(parsed) = exchange(primary, &query(), 1200)
             .as_deref().and_then(|r| reading(Model::MchoseV9Pro, r)) { return Ok(parsed); }
@@ -158,7 +155,11 @@ fn exchange_battery(interface: &HidInterface, selected: Model, request: &[u8], t
     -> Result<Option<Vec<u8>>, String> {
     let mut device = HidDevice::open(interface)?;
     let started = Instant::now();
-    let response = device.transact(request, timeout, |r| reading(selected, r).is_some());
+    let mut response = device.transact(request, timeout, |r| reading(selected, r).is_some());
+    // 部分 C-Media V9 PRO 接收器在 Windows 上仅响应控制端点 SET_REPORT，中断 OUT 无回包时补充一次只读回退。
+    if response.is_none() && selected == Model::MchoseV9Pro {
+        response = device.transact_control_output(request, timeout, |r| reading(selected, r).is_some());
+    }
     trace::record(interface, BackendId::Headset, "query-battery", 0x55, 0x65, request.len(),
         response.as_ref().map_or(0, Vec::len), started,
         if response.is_some() { trace::Outcome::Ok } else { trace::Outcome::NoReply });
