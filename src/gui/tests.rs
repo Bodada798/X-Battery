@@ -3873,9 +3873,31 @@ use super::store_updates::StorePreparation;
         reading.battery.as_mut().unwrap().approximate = true;
         assert_eq!(low_battery_reading(&reading, &mut armed), None);
         reading.battery.as_mut().unwrap().approximate = false;
-        assert_eq!(low_battery_reading(&reading, &mut armed), Some(0));
-        assert!(!armed);
-        armed = true;
+        // 首次 0% 瞬态读数不会直接触发告警；同一采样重投也不触发，只有连续两次独立 0% 采样才触发。
+        let mut zero_state = LowAlertState::default();
+        let t1 = std::time::Instant::now();
+        let t2 = t1 + Duration::from_secs(30);
+        assert_eq!(low_battery_reading_with_state(&reading, 20, Some(t1), &mut zero_state), None);
+        assert!(zero_state.armed);
+        assert_eq!(low_battery_reading_with_state(&reading, 20, Some(t1), &mut zero_state), None);
+        assert!(zero_state.armed);
+        assert_eq!(low_battery_reading_with_state(&reading, 20, Some(t2), &mut zero_state), Some(0));
+        assert!(!zero_state.armed);
+
+        // 首次 0% 瞬态后立刻恢复正常电量（如 86%），防抖状态清零，绝不误报。
+        let mut glitch_state = LowAlertState::default();
+        assert_eq!(low_battery_reading_with_state(&reading, 20, Some(t1), &mut glitch_state), None);
+        reading.battery.as_mut().unwrap().percent = Some(86);
+        assert_eq!(low_battery_reading_with_state(&reading, 20, Some(t2), &mut glitch_state), None);
+        assert!(glitch_state.armed);
+        assert_eq!(glitch_state.pending_zero_at, None);
+        assert_eq!(glitch_state.pending_zero_count, 0);
+
+        // 1%~阈值内的真实低电量仍立即触发，无额外延迟。
+        reading.battery.as_mut().unwrap().percent = Some(15);
+        assert_eq!(low_battery_reading_with_state(&reading, 20, Some(t2), &mut glitch_state), Some(15));
+        assert!(!glitch_state.armed);
+
         reading.connected = false;
         assert_eq!(low_battery_reading(&reading, &mut armed), None);
     }

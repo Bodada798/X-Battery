@@ -355,7 +355,7 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
             {
                 let mut s = lock_shared(env.shared);
                 let cfg = s.cfg.clone();
-                s.low_alert_armed
+                s.low_alert_state
                     .retain(|key, _| cfg.device_low_threshold(key).is_some());
             }
             env.say(if crate::i18n::english() {
@@ -971,7 +971,7 @@ pub(super) fn pick_drop(env: &UiEnv, d: Drop, idx: usize) {
                 {
                     return;
                 }
-                lock_shared(env.shared).low_alert_armed.remove(&key);
+                lock_shared(env.shared).low_alert_state.remove(&key);
                 env.say(match threshold {
                     Some(pct) => {
                         if crate::i18n::english() {

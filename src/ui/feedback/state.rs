@@ -70,6 +70,8 @@ pub(super) struct Model {
     pub(super) submitted_draft: Option<client::Draft>,
     pub(super) restored_device: Option<client::Device>,
     pub(super) reply_drafts: std::collections::BTreeMap<u64, String>,
+    pub(super) reply_images: Vec<client::Image>,
+    pub(super) reply_capture: Option<client::Capture>,
     generation: u64,
 }
 
@@ -108,6 +110,8 @@ impl Default for Model {
             submitted_draft: None,
             restored_device: None,
             reply_drafts: Default::default(),
+            reply_images: Vec::new(),
+            reply_capture: None,
             generation: 0,
         }
     }
@@ -165,6 +169,8 @@ impl Model {
         self.images.clear();
         self.capture = None;
         self.attach_capture = true;
+        self.reply_images.clear();
+        self.reply_capture = None;
         self.current = None;
         self.thread = None;
         self.menu = false;

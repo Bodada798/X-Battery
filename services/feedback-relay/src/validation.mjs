@@ -201,7 +201,7 @@ export async function feedback(value) {
 }
 
 export async function reply(value) {
-  object(value, "reply", ["schema", "requestId", "body", "appVersion", "diagnostics"]);
+  object(value, "reply", ["schema", "requestId", "body", "appVersion", "diagnostics", "images", "capture"]);
   if (value.schema !== 1) invalid("schema must be 1.");
   const requestId = uuid(value.requestId);
   const body = text(value.body, "body", 1, 2000, true);
@@ -215,14 +215,35 @@ export async function reply(value) {
     diagnostics = text(value.diagnostics, "diagnostics", 0, MAX_DIAGNOSTICS_BYTES, true);
     if (encoder.encode(diagnostics).byteLength > MAX_DIAGNOSTICS_BYTES) invalid("diagnostics exceeds 20 KiB.");
   }
-  const fingerprint = appVersion === undefined && diagnostics === undefined
-    ? await sha256(body)
-    : await sha256(JSON.stringify({ body, appVersion: appVersion ?? null, diagnostics: diagnostics ?? null }));
+  if (value.images !== undefined && (!Array.isArray(value.images) || value.images.length > 3)) {
+    invalid("At most three images are allowed.");
+  }
+  const images = [];
+  for (const item of value.images ?? []) images.push(await image(item));
+  const attachment = value.capture === undefined ? undefined : await capture(value.capture);
+  let fingerprint;
+  if (images.length === 0 && !attachment) {
+    // 保持与既有纯文本 / 诊断补充请求指纹完全一致，避免重试冲突。
+    fingerprint = appVersion === undefined && diagnostics === undefined
+      ? await sha256(body)
+      : await sha256(JSON.stringify({ body, appVersion: appVersion ?? null, diagnostics: diagnostics ?? null }));
+  } else {
+    const canonical = {
+      body,
+      appVersion: appVersion ?? null,
+      diagnostics: diagnostics ?? null,
+      images: images.map(({ name, mimeType, digest }) => ({ name, mimeType, digest })),
+      ...(attachment ? { capture: { name: attachment.name, mimeType: attachment.mimeType, digest: attachment.digest } } : {}),
+    };
+    fingerprint = await sha256(JSON.stringify(canonical));
+  }
   return {
     requestId,
     body,
     ...(appVersion !== undefined ? { appVersion } : {}),
     ...(diagnostics !== undefined ? { diagnostics } : {}),
+    images,
+    ...(attachment ? { capture: attachment } : {}),
     fingerprint,
   };
 }

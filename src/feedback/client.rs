@@ -241,6 +241,10 @@ struct StoredReply {
     app_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     diagnostics: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    images: Vec<Image>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    capture: Option<Capture>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -917,6 +921,9 @@ fn validate_history(history: &History) -> Result<(), String> {
                 && text(&r.body, 1, 2000, true)
                 && r.app_version.as_deref().is_none_or(valid_version)
                 && r.diagnostics.as_deref().is_none_or(|d| validate_diagnostics(d).is_ok())
+                && r.images.len() <= 3
+                && r.images.iter().all(|img| validate_image(img).is_ok())
+                && r.capture.as_ref().is_none_or(|c| capture_attachment::validate(c).is_ok())
         };
         if entry.pending_reply.as_ref().is_some_and(|r| !valid_reply(r))
             || entry.last_reply.as_ref().is_some_and(|r| !valid_reply(&r.request)
@@ -1320,12 +1327,17 @@ struct ReplyRequest<'a> {
     app_version: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     diagnostics: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    images: Option<&'a [Image]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    capture: Option<&'a Capture>,
 }
 
 fn send_reply_payload(
     pending_reply: &StoredReply,
     mut send: impl FnMut(&[u8]) -> Result<(u32, Vec<u8>), TransportFailure>,
 ) -> Result<(u32, Vec<u8>), String> {
+    let has_attachments = !pending_reply.images.is_empty() || pending_reply.capture.is_some();
     let has_extras = pending_reply.app_version.is_some() || pending_reply.diagnostics.is_some();
     let payload = serde_json::to_vec(&ReplyRequest {
         schema: 1,
@@ -1333,18 +1345,23 @@ fn send_reply_payload(
         body: &pending_reply.body,
         app_version: pending_reply.app_version.as_deref(),
         diagnostics: pending_reply.diagnostics.as_deref(),
+        images: (!pending_reply.images.is_empty()).then_some(pending_reply.images.as_slice()),
+        capture: pending_reply.capture.as_ref(),
     })
     .map_err(|_| invalid())?;
     match send(&payload) {
         Ok(response) => Ok(response),
-        // 兼容尚未升级的反馈中继：若因附加字段返回 HTTP 400，则用同一 requestId 降级重试纯文本补充。
-        Err(error) if error.status == 400 && has_extras => {
+        // 仅在未携带显式附件（截图/采集）且远端因旧版不识别附加字段返回 400 时，降级重试纯文本补充；
+        // 用户明确附带截图或采集文件时绝不静默丢弃附件。
+        Err(error) if error.status == 400 && has_extras && !has_attachments => {
             let plain = serde_json::to_vec(&ReplyRequest {
                 schema: 1,
                 request_id: &pending_reply.request_id,
                 body: &pending_reply.body,
                 app_version: None,
                 diagnostics: None,
+                images: None,
+                capture: None,
             })
             .map_err(|_| invalid())?;
             send(&plain).map_err(|fallback_error| fallback_error.message)
@@ -1353,15 +1370,25 @@ fn send_reply_payload(
     }
 }
 
-/// 发送反馈补充信息，可选附带当前应用版本与匿名全机型诊断日志。
-pub fn reply_with_diagnostics(
+/// 发送反馈补充信息，可选附带应用版本、匿名全机型诊断日志、截图（最多 3 张）及采集记录（raw.jsonl）。
+pub fn reply_with_attachments(
     number: u64,
     body: &str,
     app_version: Option<&str>,
     diagnostics: Option<&str>,
+    images: &[Image],
+    capture: Option<&Capture>,
 ) -> Result<ReplyReceipt, String> {
     let endpoint = required_endpoint()?;
-    if !valid_number(number) || !text(body, 1, 2000, true) { return Err(invalid()); }
+    if !valid_number(number) || !text(body, 1, 2000, true) || images.len() > 3 {
+        return Err(invalid());
+    }
+    for picture in images {
+        validate_image(picture)?;
+    }
+    if let Some(attachment) = capture {
+        capture_attachment::validate(attachment)?;
+    }
     let app_version = app_version.filter(|version| valid_version(version));
     let diagnostics = diagnostics
         .map(str::trim)
@@ -1369,7 +1396,7 @@ pub fn reply_with_diagnostics(
     let stored = with_history(true, |history| {
         let entry = history.entries.iter_mut().find(|e| e.status == Status::Completed && e.number == Some(number))
             .ok_or_else(|| message("当前设备没有这条反馈的跟进验证信息。", "This computer has no verification key for that feedback."))?;
-        prepare_reply_with(entry, body, app_version, diagnostics)?;
+        prepare_reply_with_attachments(entry, body, app_version, diagnostics, images, capture)?;
         Ok(entry.clone())
     })?;
     let pending_reply = stored.pending_reply.as_ref().ok_or_else(damaged)?;
@@ -1402,18 +1429,32 @@ pub fn reply_with_diagnostics(
 
 #[cfg(test)]
 fn prepare_reply(entry: &mut StoredEntry, body: &str) -> Result<(), String> {
-    prepare_reply_with(entry, body, None, None)
+    prepare_reply_with_attachments(entry, body, None, None, &[], None)
 }
 
+#[cfg(test)]
 fn prepare_reply_with(
     entry: &mut StoredEntry,
     body: &str,
     app_version: Option<&str>,
     diagnostics: Option<&str>,
 ) -> Result<(), String> {
+    prepare_reply_with_attachments(entry, body, app_version, diagnostics, &[], None)
+}
+
+fn prepare_reply_with_attachments(
+    entry: &mut StoredEntry,
+    body: &str,
+    app_version: Option<&str>,
+    diagnostics: Option<&str>,
+    images: &[Image],
+    capture: Option<&Capture>,
+) -> Result<(), String> {
     if let Some(pending) = &entry.pending_reply {
-        if pending.body != body { return Err(message("上一条补充回复还没确认送达，请先重试发送原内容。",
-            "Your previous reply is still awaiting confirmation. Retry sending it first.")); }
+        if pending.body != body || pending.images.as_slice() != images || pending.capture.as_ref() != capture {
+            return Err(message("上一条补充回复还没确认送达，请先重试发送原内容。",
+                "Your previous reply is still awaiting confirmation. Retry sending it first."));
+        }
     } else {
         // Only an unfinished operation is a retry. After confirmation, a new
         // user action creates another reply even when its text is identical.
@@ -1422,6 +1463,8 @@ fn prepare_reply_with(
             body: body.into(),
             app_version: app_version.map(Into::into),
             diagnostics: diagnostics.map(Into::into),
+            images: images.to_vec(),
+            capture: capture.cloned(),
         });
         entry.updated_at = now().max(entry.updated_at);
     }
@@ -1445,8 +1488,10 @@ fn complete_reply(entry: &mut StoredEntry, stored: &StoredEntry, pending: &Store
         let mut receipt = receipt.clone();
         receipt.url = format!("{REPOSITORY}/issues/{}#issuecomment-{}", entry.number.unwrap(), receipt.id);
         let mut saved_request = pending.clone();
-        // 已送达的补充记录不再保留大段诊断正文，控制本地加密历史体积。
+        // 已送达的补充记录不再保留大段诊断正文与二进制附件，控制本地加密历史体积。
         saved_request.diagnostics = None;
+        saved_request.images.clear();
+        saved_request.capture = None;
         entry.last_reply = Some(FinishedReply { request: saved_request, receipt });
         entry.pending_reply = None;
         entry.updated_at = now().max(entry.updated_at);
@@ -1939,7 +1984,7 @@ mod tests {
         old.number = Some(42);
         old.url = Some(format!("{LEGACY_REPOSITORY}/issues/42"));
         let request = StoredReply { request_id: REQUEST.into(), body: "Additional device information".into(),
-            app_version: None, diagnostics: None };
+            app_version: None, diagnostics: None, images: Vec::new(), capture: None };
         old.last_reply = Some(FinishedReply {
             request: request.clone(),
             receipt: ReplyReceipt { id: 7, url: format!("{LEGACY_REPOSITORY}/issues/42#issuecomment-7"),
@@ -2102,7 +2147,7 @@ mod tests {
         let mut entry = stored(); entry.status = Status::Completed;
         entry.number = Some(42); entry.url = Some(format!("{REPOSITORY}/issues/42"));
         entry.pending_reply = Some(StoredReply { request_id: "12345678-1234-4234-9234-123456789abc".into(), body: "More details".into(),
-            app_version: None, diagnostics: None });
+            app_version: None, diagnostics: None, images: Vec::new(), capture: None });
         let original = entry.clone();
         prepare_reply(&mut entry, "More details").unwrap();
         assert_eq!(entry.pending_reply.as_ref().unwrap().request_id, original.pending_reply.as_ref().unwrap().request_id);
@@ -2124,7 +2169,7 @@ mod tests {
         let mut entry = stored(); entry.status = Status::Completed;
         entry.number = Some(42); entry.url = Some(format!("{REPOSITORY}/issues/42"));
         entry.pending_reply = Some(StoredReply { request_id: "12345678-1234-4234-9234-123456789abc".into(), body: "还是不行".into(),
-            app_version: None, diagnostics: None });
+            app_version: None, diagnostics: None, images: Vec::new(), capture: None });
         let first = entry.clone();
         let first_pending = first.pending_reply.as_ref().unwrap();
         let receipt = ReplyReceipt { id: 7, url: format!("{REPOSITORY}/issues/42#issuecomment-7"),
@@ -2155,7 +2200,7 @@ mod tests {
         let mut entry = stored(); entry.status = Status::Completed;
         entry.number = Some(42); entry.url = Some(format!("{REPOSITORY}/issues/42"));
         entry.pending_reply = Some(StoredReply { request_id: "12345678-1234-4234-9234-123456789abc".into(), body: "Original reply".into(),
-            app_version: None, diagnostics: None });
+            app_version: None, diagnostics: None, images: Vec::new(), capture: None });
         let original = entry.clone();
         let pending = original.pending_reply.as_ref().unwrap();
         let terminal = br#"{"error":{"code":"github_rejected","retryable":false,"message":"not displayed"}}"#;
@@ -2579,5 +2624,61 @@ mod tests {
         apply_thread_state(&mut history, 18, &mixed, false);
         assert_eq!(count_unread(&history), 0);
         assert!(pending_notices_from_history(&history).is_empty());
+    }
+
+    #[test]
+    fn follow_up_reply_with_attachments_serializes_never_silently_drops_and_strips_on_complete() {
+        let mut entry = stored();
+        entry.status = Status::Completed;
+        entry.number = Some(99);
+        entry.url = Some(format!("{REPOSITORY}/issues/99"));
+
+        let img = screenshot();
+        let raw_jsonl = concat!(
+            r#"{"schema":1,"app":"X-Battery 1.5.27","started_unix_ms":1797000000000,"vendor_id":14139,"product_id":4297,"usage_page":65282,"usage":2,"input_bytes":17,"output_bytes":17,"feature_bytes":0,"scope":"single-interface","privacy":"anonymized"}"#,
+            "\n",
+            r#"{"kind":"transfer","elapsed_ms":10,"api":"input","success":true,"hex":"08040000"}"#,
+            "\n",
+            r#"{"kind":"end","reason":"user","transfers":1}"#,
+            "\n"
+        );
+        let cap = capture(raw_jsonl.as_bytes()).unwrap();
+
+        prepare_reply_with_attachments(
+            &mut entry,
+            "附上驱动截图和采集记录",
+            Some("1.5.27"),
+            Some("App: X-Battery 1.5.27"),
+            std::slice::from_ref(&img),
+            Some(&cap),
+        )
+        .unwrap();
+        assert!(validate_history(&History { schema: 1, entries: vec![entry.clone()] }).is_ok());
+
+        // 若旧版中继对含附件的补充返回 400，绝不静默丢弃用户的截图或采集文件。
+        let pending = entry.pending_reply.clone().unwrap();
+        let mut calls = 0usize;
+        let err = send_reply_payload(&pending, |bytes| {
+            calls += 1;
+            let body: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            assert_eq!(body["images"].as_array().unwrap().len(), 1);
+            assert_eq!(body["capture"]["name"], "raw.jsonl");
+            Err(TransportFailure { message: http_error(400), retry_endpoint: false, status: 400 })
+        });
+        assert!(err.is_err());
+        assert_eq!(calls, 1);
+
+        // 送达完成后清除本地历史中冗余的二进制截图与采集正文，控制体积。
+        let original = entry.clone();
+        let receipt = ReplyReceipt {
+            id: 601,
+            url: format!("{REPOSITORY}/issues/99#issuecomment-601"),
+            created_at: "2026-12-14T09:30:00Z".into(),
+        };
+        complete_reply(&mut entry, &original, &pending, &receipt).unwrap();
+        let finished = entry.last_reply.as_ref().unwrap();
+        assert!(finished.request.images.is_empty());
+        assert!(finished.request.capture.is_none());
+        assert!(finished.request.diagnostics.is_none());
     }
 }

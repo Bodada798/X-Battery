@@ -72,6 +72,10 @@ enum Action {
     ToggleDiagnostics,
     AddImage,
     RemoveImage(usize),
+    ReplyAddImage,
+    ReplyRemoveImage(usize),
+    ReplyAddCapture,
+    ReplyRemoveCapture,
     Example,
     Submit,
     Fallback,
@@ -164,6 +168,8 @@ enum ResultMessage {
     Reply(u64, String, Result<client::ReplyReceipt, String>),
     Draft(String, Result<client::Draft, String>),
     Images(Result<Vec<client::Image>, String>),
+    ReplyImages(Result<Vec<client::Image>, String>),
+    ReplyCapture(Result<client::Capture, String>),
     Fallback(Result<client::Fallback, String>),
     SoftwareDiagnostics(String),
     CaptureSaved(Result<std::path::PathBuf, String>),
@@ -725,8 +731,8 @@ impl Controls {
                     .push((self.description.handle, R::new(37.0, y + 11.0, 586.0, 85.0)));
                 self.label(
                     text(
-                        "何时出现？是否间歇发生？官方驱动能否显示电量？",
-                        "When? Intermittent? Does the official app show battery?",
+                        "何时出现？官方驱动能否显示电量？可附官方驱动下载链接",
+                        "When? Does the official driver show battery? Official driver link welcome",
                     ),
                     37.0,
                     y + 101.0,
@@ -1171,20 +1177,75 @@ impl Controls {
                     y += 28.0;
                     self.edit(self.reply.handle, R::new(25.0, y, 610.0, 118.0));
                     y += 126.0;
+                    let reply_att_y = y;
+                    let img_btn_w = if crate::i18n::english() { 166.0 } else { 130.0 };
+                    self.button(
+                        Action::ReplyAddImage,
+                        format!(
+                            "{}  {}/3",
+                            text("添加截图", "Add screenshot"),
+                            s.reply_images.len()
+                        ),
+                        "",
+                        R::new(25.0, y, img_btn_w, 30.0),
+                        Style::Attachment,
+                        false,
+                    );
+                    let mut x = 25.0 + img_btn_w + 8.0;
+                    let cap_btn_w = if crate::i18n::english() { 150.0 } else { 126.0 };
+                    if s.reply_capture.is_none() {
+                        self.button(
+                            Action::ReplyAddCapture,
+                            text("添加采集文件", "Attach capture"),
+                            "",
+                            R::new(x, y, cap_btn_w, 30.0),
+                            Style::Attachment,
+                            false,
+                        );
+                        x += cap_btn_w + 8.0;
+                    } else {
+                        let w = (label_width("raw.jsonl", 11.0) + 46.0).min(170.0);
+                        self.button(
+                            Action::ReplyRemoveCapture,
+                            "raw.jsonl",
+                            "",
+                            R::new(x, y, w, 30.0),
+                            Style::Chip,
+                            false,
+                        );
+                        x += w + 8.0;
+                    }
+                    for (i, image) in s.reply_images.iter().enumerate() {
+                        let w = (label_width(&image.name, 11.0) + 46.0).min(180.0);
+                        if x + w > 635.0 {
+                            x = 25.0;
+                            y += 37.0;
+                        }
+                        self.button(
+                            Action::ReplyRemoveImage(i),
+                            &image.name,
+                            "",
+                            R::new(x, y, w, 30.0),
+                            Style::Chip,
+                            false,
+                        );
+                        x += w + 8.0;
+                    }
+                    y = y.max(reply_att_y) + 38.0;
                     self.label(
                         text(
-                            "发送补充时会自动附带当前所有设备的匿名诊断日志，方便排查。",
-                            "Sending a follow-up automatically includes anonymized diagnostics for all detected devices.",
+                            "发送补充时会自动附带全机型匿名诊断日志；支持附带截图、raw.jsonl 采集文件或官方驱动链接。",
+                            "Follow-ups include anonymized diagnostics automatically; screenshots, raw.jsonl captures or official driver links are supported.",
                         ),
                         25.0,
                         y,
                         610.0,
-                        22.0,
+                        36.0,
                         10.5,
                         false,
                         true,
                     );
-                    y += 30.0;
+                    y += 42.0;
                 }
             }
             View::Success => {
@@ -1803,7 +1864,21 @@ impl Controls {
                 self.state.borrow_mut().images.remove(i);
                 self.rebuild();
             }
-            Action::AddImage => self.choose_images(),
+            Action::AddImage => self.choose_images(false),
+            Action::ReplyAddImage => self.choose_images(true),
+            Action::ReplyRemoveImage(i) => {
+                let mut s = self.state.borrow_mut();
+                if i < s.reply_images.len() {
+                    s.reply_images.remove(i);
+                }
+                drop(s);
+                self.rebuild();
+            }
+            Action::ReplyAddCapture => self.choose_reply_capture(),
+            Action::ReplyRemoveCapture => {
+                self.state.borrow_mut().reply_capture = None;
+                self.rebuild();
+            }
             Action::Submit => {
                 self.refresh_device_snapshot();
                 let draft = self.draft();
@@ -1852,7 +1927,15 @@ impl Controls {
             Action::Entry(i) => {
                 self.remember_reply();
                 let entry = self.state.borrow().entries[i].clone();
-                self.state.borrow_mut().current = Some(entry.clone());
+                let switched = self.state.borrow().current.as_ref().and_then(|c| c.number) != entry.number;
+                {
+                    let mut s = self.state.borrow_mut();
+                    s.current = Some(entry.clone());
+                    if switched {
+                        s.reply_images.clear();
+                        s.reply_capture = None;
+                    }
+                }
                 if let Some(number) = entry.number {
                     self.reply.set_text_unix2dos(
                         self.state
@@ -1908,7 +1991,14 @@ impl Controls {
                     ));
                     return;
                 }
-                let number = self.state.borrow().current.as_ref().and_then(|e| e.number);
+                let (number, reply_images, reply_capture) = {
+                    let s = self.state.borrow();
+                    (
+                        s.current.as_ref().and_then(|e| e.number),
+                        s.reply_images.clone(),
+                        s.reply_capture.clone(),
+                    )
+                };
                 if let Some(number) = number {
                     // 优先拉取最新设备卡片快照，确保补充反馈附带的日志反映当前最新连接状态。
                     let devices = self
@@ -1918,11 +2008,13 @@ impl Controls {
                         .unwrap_or_else(|| self.state.borrow().devices.clone());
                     self.work(Task::Reply, move || {
                         let diagnostics = std::panic::catch_unwind(|| build_reply_diagnostics(&devices)).ok();
-                        let result = client::reply_with_diagnostics(
+                        let result = client::reply_with_attachments(
                             number,
                             &body,
                             Some(crate::gui::APP_VERSION),
                             diagnostics.as_deref(),
+                            &reply_images,
+                            reply_capture.as_ref(),
                         );
                         ResultMessage::Reply(number, draft, result)
                     });
@@ -1983,8 +2075,12 @@ impl Controls {
             None => client::export_draft(&draft, &root),
         }));
     }
-    fn choose_images(&self) {
-        let remaining = 3usize.saturating_sub(self.state.borrow().images.len());
+    fn choose_images(&self, for_reply: bool) {
+        let count = {
+            let s = self.state.borrow();
+            if for_reply { s.reply_images.len() } else { s.images.len() }
+        };
+        let remaining = 3usize.saturating_sub(count);
         if remaining == 0 {
             self.error(text(
                 "最多添加 3 张截图。",
@@ -2014,7 +2110,7 @@ impl Controls {
         };
         let path = std::path::PathBuf::from(path);
         self.work(Task::Images, move || {
-            ResultMessage::Images((|| {
+            let res = (|| {
                 use std::io::Read;
                 let file = std::fs::File::open(&path)
                     .map_err(|_| text("无法读取截图。", "Could not read the image.").to_string())?;
@@ -2038,6 +2134,46 @@ impl Controls {
                     .and_then(|n| n.to_str())
                     .unwrap_or("screenshot");
                 client::image(name, mime, &data).map(|image| vec![image])
+            })();
+            if for_reply {
+                ResultMessage::ReplyImages(res)
+            } else {
+                ResultMessage::Images(res)
+            }
+        });
+    }
+    fn choose_reply_capture(&self) {
+        let mut picker = nwg::FileDialog::default();
+        if nwg::FileDialog::builder()
+            .title(text("选择采集记录 (raw.jsonl)", "Choose capture file (raw.jsonl)"))
+            .action(nwg::FileDialogAction::Open)
+            .filters("Capture(*.jsonl)")
+            .build(&mut picker)
+            .is_err()
+        {
+            self.error(text(
+                "无法打开文件选择窗口。",
+                "Could not open the file picker.",
+            ));
+            return;
+        }
+        if !picker.run(Some(&self.window)) {
+            return;
+        }
+        let Ok(path) = picker.get_selected_item() else {
+            return;
+        };
+        let path = std::path::PathBuf::from(path);
+        self.work(Task::Images, move || {
+            ResultMessage::ReplyCapture((|| {
+                use std::io::Read;
+                let file = std::fs::File::open(&path)
+                    .map_err(|_| text("无法读取采集文件。", "Could not read the capture file.").to_string())?;
+                let mut data = Vec::new();
+                file.take(544 * 1024 + 1)
+                    .read_to_end(&mut data)
+                    .map_err(|_| text("无法读取采集文件。", "Could not read the capture file.").to_string())?;
+                client::capture(&data)
             })())
         });
     }
@@ -2182,6 +2318,11 @@ impl Controls {
                 ResultMessage::Reply(_, _, result) => match result {
                     Ok(_) => {
                         self.reply.set_text("");
+                        {
+                            let mut s = self.state.borrow_mut();
+                            s.reply_images.clear();
+                            s.reply_capture = None;
+                        }
                         self.action(Action::Refresh);
                     }
                     Err(e) => self.state.borrow_mut().error = e,
@@ -2234,6 +2375,23 @@ impl Controls {
                         let mut s = self.state.borrow_mut();
                         s.images.extend(images);
                         s.edit_draft();
+                    }
+                    Err(e) => self.state.borrow_mut().error = e,
+                },
+                ResultMessage::ReplyImages(result) => match result {
+                    Ok(images) => {
+                        let mut s = self.state.borrow_mut();
+                        for img in images {
+                            if s.reply_images.len() < 3 {
+                                s.reply_images.push(img);
+                            }
+                        }
+                    }
+                    Err(e) => self.state.borrow_mut().error = e,
+                },
+                ResultMessage::ReplyCapture(result) => match result {
+                    Ok(capture) => {
+                        self.state.borrow_mut().reply_capture = Some(capture);
                     }
                     Err(e) => self.state.borrow_mut().error = e,
                 },

@@ -23,6 +23,7 @@ export default {
           captureAttachments: true,
           replyDiagnostics: true,
           userRepliesInThread: true,
+          replyAttachments: true,
         });
       }
       if (/^\/attachments\/[a-f0-9]{48}$/.test(url.pathname) && ["GET", "HEAD"].includes(request.method)) {
@@ -135,7 +136,7 @@ export class FeedbackCoordinator {
       const stored = await this.storage.get(`issue:${number}`);
       if (!stored || !constantEqual(stored.owner, owner)) throw new HttpError(403, "forbidden", "This reply key does not match the feedback.");
       if (request.method === "POST" && match[2]) {
-        const data = await reply(await readJson(request, 40_000, 30_000, admission.reserve));
+        const data = await reply(await readJson(request, MAX_REQUEST_BYTES, 30_000, admission.reserve));
         return await this.exclusive(`issue:${number}`, () => this.submitReply(number, data, key, owner, ip));
       }
       if (request.method === "GET" && !match[2]) {
@@ -254,10 +255,44 @@ export class FeedbackCoordinator {
       }
       if (record.state === "complete") return json(record.receipt);
       if (record.state === "rejected") throw new HttpError(502, "github_rejected", "GitHub rejected this reply. Contact the app maintainer.");
-      if (record.state !== "prepared") return this.pending(recordKey, record);
+      if (record.state !== "uploading" && record.state !== "prepared") return this.pending(recordKey, record);
     } else {
       await this.limits([[`reply:${number}`, 20, DAY], [`reply-ip:${ip}`, 60, DAY], ["reply:global", 1000, DAY]]);
       const marker = `<!-- r-battery-reply:${await digestSecret(this.env.FEEDBACK_SECRET, "comment", `${number}:${data.requestId}`)} -->`;
+      const attachments = data.images.map(image => ({ id: randomId(), mimeType: image.mimeType, digest: image.digest }));
+      if (data.capture) attachments.push({ id: randomId(), kind: "capture", mimeType: data.capture.mimeType, digest: data.capture.digest });
+      record = {
+        kind: "reply",
+        state: "uploading",
+        number,
+        owner,
+        fingerprint: data.fingerprint,
+        marker,
+        attachments,
+        createdAt: this.now(),
+        nextCheckAt: 0,
+        checks: 0,
+      };
+      await this.storage.put(recordKey, record);
+    }
+    if (record.state === "uploading") {
+      const files = [...data.images, ...(data.capture ? [data.capture] : [])];
+      for (let index = 0; index < files.length; index++) {
+        const file = files[index];
+        const saved = record.attachments[index];
+        if (saved.uploaded) continue;
+        const capture = saved.kind === "capture";
+        await this.env.ATTACHMENTS.put(`attachments/${saved.id}`, file.bytes, {
+          httpMetadata: {
+            contentType: capture ? "application/octet-stream" : file.mimeType,
+            ...(capture ? { contentDisposition: CAPTURE_DISPOSITION } : {}),
+          },
+          customMetadata: { createdAt: String(record.createdAt) },
+        });
+        saved.uploaded = true;
+        await this.storage.put(recordKey, record);
+      }
+      const { base } = configuration(this.env);
       const header = data.appVersion
         ? `**反馈者补充**（应用版本：${publicText(data.appVersion, replyKey)}）`
         : "**反馈者补充**";
@@ -268,14 +303,22 @@ export class FeedbackCoordinator {
           `### 补充诊断信息\n\n<details>\n<summary>展开查看补充诊断信息</summary>\n\n${diagnosticText(data.diagnostics, replyKey)}\n\n</details>`
         );
       }
-      sections.push(marker);
+      const images = (record.attachments ?? []).filter(attachment => attachment.kind !== "capture");
+      if (images.length) {
+        sections.push("### 补充截图\n\n" + images.map((image, index) =>
+          `![补充截图 ${index + 1}](${base}/attachments/${image.id})`).join("\n\n"));
+      }
+      const capture = (record.attachments ?? []).find(attachment => attachment.kind === "capture");
+      if (capture) {
+        sections.push(`### 补充采集记录\n\n[下载 raw.jsonl](${base}/attachments/${capture.id})`
+          + `\n\n传输记录：${data.capture.transfers}；步骤记录：${data.capture.steps}。`);
+      }
+      sections.push(record.marker);
       const rendered = sections.join("\n\n");
       if (encoder.encode(rendered).byteLength > 60_000) {
         throw new HttpError(400, "rendered_too_large", "Rendered reply is too large. Shorten the reply or diagnostics.");
       }
-      record = { kind: "reply", state: "prepared", number, owner, fingerprint: data.fingerprint, marker,
-        body: rendered,
-        createdAt: this.now(), nextCheckAt: 0, checks: 0 };
+      record = { ...record, state: "prepared", body: rendered };
       await this.storage.put(recordKey, record);
     }
     return this.send(recordKey, record);

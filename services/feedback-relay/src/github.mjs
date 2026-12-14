@@ -13,13 +13,31 @@ function unescapePublicText(value) {
 }
 
 function extractUserReplyBody(raw) {
-  // 剥离中继附加的隐藏标记、折叠诊断块与固定标题，还原用户在客户端输入的补充正文。
-  const stripped = String(raw ?? "")
+  // 剥离中继附加的隐藏标记、折叠诊断块、截图/采集 Markdown 段与固定标题，还原清爽正文，
+  // 若附带了截图或采集记录则在末尾补一行简洁提示。
+  let text = String(raw ?? "")
     .replace(/\r\n?/g, "\n")
-    .replace(/\n*<!-- r-battery-reply:[a-f0-9]{64} -->\s*$/g, "")
+    .replace(/\n*<!-- r-battery-reply:[a-f0-9]{64} -->\s*$/g, "");
+  let hasCapture = false;
+  text = text.replace(/\n*### 补充采集记录\n+[\s\S]*$/g, () => {
+    hasCapture = true;
+    return "";
+  });
+  let imageCount = 0;
+  text = text.replace(/\n*### 补充截图\n+[\s\S]*$/g, match => {
+    imageCount = (match.match(/!\[补充截图 \d+\]\(/g) ?? []).length;
+    return "";
+  });
+  text = text
     .replace(/\n*### 补充诊断信息\n+<details>\n<summary>展开查看补充诊断信息<\/summary>[\s\S]*?<\/details>\s*$/g, "")
     .replace(/^\*\*反馈者补充\*\*(?:（应用版本：[^\n）]+）)?\n+/, "");
-  return unescapePublicText(stripped).trim();
+  const clean = unescapePublicText(text).trim();
+  const badges = [];
+  if (imageCount > 0) badges.push(`${imageCount} 张截图`);
+  if (hasCapture) badges.push("采集记录 raw.jsonl");
+  if (!badges.length) return clean;
+  const note = `[已附带 ${badges.join(" · ")}]`;
+  return clean ? `${clean}\n${note}` : note;
 }
 
 export class GithubRejected extends Error {

@@ -257,26 +257,87 @@ impl CmdResult {
     }
 }
 
+/// 低电量提醒状态机：
+/// - `armed` 是「还没提醒过」的闸门：跌到阈值以下提醒一次后关闸，回充到 `threshold + 5` 以上或开始充电才重新上膛；
+/// - 首次读到 `0%` 可能是接收器刚唤醒或重连的瞬态噪声，需连续两次独立采样（不同时间戳）均为 `0%` 才触发提醒。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LowAlertState {
+    armed: bool,
+    pending_zero_at: Option<std::time::Instant>,
+    pending_zero_count: u8,
+}
+
+impl Default for LowAlertState {
+    fn default() -> Self {
+        Self {
+            armed: true,
+            pending_zero_at: None,
+            pending_zero_count: 0,
+        }
+    }
+}
+
 /// 低电量提醒的判据（纯函数，便于测）。
-///
-/// `armed` 是「还没提醒过」的闸门：跌到阈值以下提醒一次后关闸，回充到
-/// `threshold + 5` 以上、或者开始充电，才重新上膛。
+fn low_battery_alert_state(
+    level: u8,
+    charging: bool,
+    threshold: u8,
+    measured_at: Option<std::time::Instant>,
+    state: &mut LowAlertState,
+) -> bool {
+    let rearm = threshold.saturating_add(5).min(95);
+    if charging || level > rearm {
+        state.armed = true;
+        state.pending_zero_at = None;
+        state.pending_zero_count = 0;
+        return false;
+    }
+    if level > threshold || !state.armed {
+        if level > 0 {
+            state.pending_zero_at = None;
+            state.pending_zero_count = 0;
+        }
+        return false;
+    }
+    if level == 0 {
+        // 首次 0% 仅记录待确认，不立刻告警；若其他设备刷新重投了同一采样时间戳，不重复计数。
+        if let Some(at) = measured_at {
+            if state.pending_zero_at == Some(at) {
+                return false;
+            }
+            if state.pending_zero_at.is_none() {
+                state.pending_zero_at = Some(at);
+                state.pending_zero_count = 1;
+                return false;
+            }
+        } else {
+            state.pending_zero_count = state.pending_zero_count.saturating_add(1);
+            if state.pending_zero_count < 2 {
+                return false;
+            }
+        }
+    }
+    state.armed = false;
+    state.pending_zero_at = None;
+    state.pending_zero_count = 0;
+    true
+}
+
+#[cfg(test)]
 fn low_battery_alert_with_threshold(
     level: u8,
     charging: bool,
     threshold: u8,
     armed: &mut bool,
 ) -> bool {
-    let rearm = threshold.saturating_add(5).min(95);
-    if charging || level > rearm {
-        *armed = true;
-        return false;
-    }
-    if level > threshold || !*armed {
-        return false;
-    }
-    *armed = false;
-    true
+    let mut state = LowAlertState {
+        armed: *armed,
+        pending_zero_at: None,
+        pending_zero_count: 0,
+    };
+    let fired = low_battery_alert_state(level, charging, threshold, None, &mut state);
+    *armed = state.armed;
+    fired
 }
 
 /// 充满电提醒三态闸门：防止启动时插着满电设备误报，也防止 99%↔100% 涓流抖动重复提醒。
@@ -372,28 +433,42 @@ fn reordered_device_keys(
     Some(order)
 }
 
-fn low_battery_reading_with_threshold(
+fn low_battery_reading_with_state(
     reading: &crate::device::DeviceReading,
     threshold: u8,
-    armed: &mut bool,
+    measured_at: Option<std::time::Instant>,
+    state: &mut LowAlertState,
 ) -> Option<u8> {
+    if !reading.connected && !reading.is_unconfirmed() {
+        state.pending_zero_at = None;
+        state.pending_zero_count = 0;
+        return None;
+    }
     if reading.quality != crate::device::ReadingQuality::Live
         || reading.battery.as_ref().is_some_and(|b| b.approximate)
     {
         return None;
     }
     let percent = reading.percent()?;
-    low_battery_alert_with_threshold(percent, reading.is_charging(), threshold, armed)
+    low_battery_alert_state(percent, reading.is_charging(), threshold, measured_at, state)
         .then_some(percent)
 }
 
 #[cfg(test)]
 fn low_battery_reading(reading: &crate::device::DeviceReading, armed: &mut bool) -> Option<u8> {
-    low_battery_reading_with_threshold(
+    let mut state = LowAlertState {
+        armed: *armed,
+        pending_zero_at: None,
+        pending_zero_count: 0,
+    };
+    let out = low_battery_reading_with_state(
         reading,
         crate::settings::DEFAULT_LOW_BATTERY_THRESHOLD,
-        armed,
-    )
+        None,
+        &mut state,
+    );
+    *armed = state.armed;
+    out
 }
 
 fn full_battery_reading(
@@ -1036,8 +1111,8 @@ struct Shared {
     /// 托盘要能区分「这是现在」和「这是几分钟前的缓存」：刷新线程在设备休眠、
     /// 接收器掉线时会沿用上一次读数，界面上不标注就变成撒谎。
     last_ok_at: Option<std::time::Instant>,
-    /// 低电量提醒的闸门：`true` = 还没提醒过。
-    low_alert_armed: std::collections::BTreeMap<String, bool>,
+    /// 低电量提醒状态机（含首次 0% 瞬态防抖）。
+    low_alert_state: std::collections::BTreeMap<String, LowAlertState>,
     /// 充满电提醒的三态闸门。
     full_alert_state: std::collections::BTreeMap<String, FullAlertState>,
     /// 当前设备的族（鼠标/耳机/键盘），提示语按它说话。
@@ -1296,7 +1371,7 @@ impl Shared {
             link_mode: String::new(),
             quick: None,
             last_ok_at: None,
-            low_alert_armed: Default::default(),
+            low_alert_state: Default::default(),
             full_alert_state: Default::default(),
             device_family: crate::device::DeviceFamily::Unknown,
             readings: Vec::new(),
@@ -1335,8 +1410,8 @@ impl Shared {
             }
         }
         self.key_aliases.insert(old.to_string(), new.to_string());
-        if let Some(armed) = self.low_alert_armed.remove(old) {
-            self.low_alert_armed.entry(new.into()).or_insert(armed);
+        if let Some(low_state) = self.low_alert_state.remove(old) {
+            self.low_alert_state.entry(new.into()).or_insert(low_state);
         }
         if let Some(full_state) = self.full_alert_state.remove(old) {
             self.full_alert_state.entry(new.into()).or_insert(full_state);
@@ -3493,10 +3568,14 @@ pub fn run(
                         let key = reading.key.clone();
                         let name = s.cfg.device_name(reading).to_string();
                         let low_threshold = s.cfg.low_battery_threshold_for(&key);
-                        let armed = s.low_alert_armed.entry(key.clone()).or_insert(true);
-                        if let Some(level) =
-                            low_battery_reading_with_threshold(reading, low_threshold, armed)
-                        {
+                        let measured_at = s.devices.get(&key).and_then(|d| d.battery_at);
+                        let low_state = s.low_alert_state.entry(key.clone()).or_default();
+                        if let Some(level) = low_battery_reading_with_state(
+                            reading,
+                            low_threshold,
+                            measured_at,
+                            low_state,
+                        ) {
                             low_alerts.push((key.clone(), name.clone(), level, low_threshold));
                         }
                         let full_state = s.full_alert_state.entry(key.clone()).or_default();

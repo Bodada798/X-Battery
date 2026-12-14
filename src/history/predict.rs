@@ -26,9 +26,24 @@ pub struct Estimate {
     pub stale_seconds: i64,
     /// Coarse battery steps support only rounded, approximate durations.
     pub approximate: bool,
+    /// 距最近一次满电（100%）已过去的时间（秒）；仅放电且低于 100% 且有历史满电记录时存在。
+    pub since_full_seconds: Option<i64>,
 }
 
 impl Estimate {
+    pub fn localized_since_full_text(&self) -> Option<String> {
+        let secs = self.since_full_seconds?;
+        if secs < 60 {
+            return None;
+        }
+        let hours = secs as f64 / 3600.0;
+        if crate::i18n::english() {
+            Some(format!("Since last full charge: {}", crate::i18n::duration(hours)))
+        } else {
+            Some(format!("距上次充满已使用 {}", dur_text(hours)))
+        }
+    }
+
     pub fn localized_short_text(&self) -> String {
         if !crate::i18n::english() {
             return self.short_text();
@@ -386,6 +401,7 @@ fn predict_from_series(
         hours,
         stale_seconds: 0,
         approximate: false,
+        since_full_seconds: None,
     }
 }
 
@@ -432,6 +448,26 @@ pub(super) fn direction_start(rows: &[HistoryRow], charging: bool) -> usize {
         prev = Some(r.level);
     }
     start
+}
+
+/// 保守统计距最近一次观察到满电（100%）已使用的时间（秒）。
+/// 仅在设备当前处于非充电且电量 < 100% 时返回，避免充电中或已满电时展示无意义时长。
+pub(super) fn since_last_full_seconds(
+    rows: &[HistoryRow],
+    current: HistoryRow,
+    now: i64,
+) -> Option<i64> {
+    if current.charging || current.level >= 100 {
+        return None;
+    }
+    let full_ts = rows
+        .iter()
+        .rev()
+        .find(|row| row.ts <= now && row.level >= 100)
+        .map(|row| row.ts)?;
+    let elapsed = now.saturating_sub(full_ts);
+    let max_window = super::HIST_KEEP_HOURS * 3600;
+    (60..=max_window).contains(&elapsed).then_some(elapsed)
 }
 
 #[cfg(test)]
@@ -482,5 +518,30 @@ mod tests {
         assert!(!estimate.short_text().contains("分钟"));
         let short = [row(0, 90, false), row(60, 89, false), row(120, 88, false)];
         assert!(!predict_device(&short, short[2]).known);
+    }
+
+    #[test]
+    fn since_last_full_tracks_latest_full_charge_only_while_discharging() {
+        let rows = [
+            row(0, 100, true),
+            row(3600, 95, false),
+            row(7200, 100, true),
+            row(7200 + 3600 * 30, 62, false),
+        ];
+        let now = TS + 7200 + 3600 * 30;
+        let current = rows[3];
+        assert_eq!(since_last_full_seconds(&rows, current, now), Some(3600 * 30));
+        let est = Estimate {
+            since_full_seconds: since_last_full_seconds(&rows, current, now),
+            ..Default::default()
+        };
+        assert_eq!(
+            est.localized_since_full_text().as_deref(),
+            Some("距上次充满已使用 1 天 6 小时")
+        );
+        assert_eq!(since_last_full_seconds(&rows, row(7200 + 3600 * 30, 62, true), now), None);
+        assert_eq!(since_last_full_seconds(&rows, row(7200 + 3600 * 30, 100, false), now), None);
+        assert_eq!(since_last_full_seconds(&rows, row(7230, 99, false), TS + 7230), None);
+        assert_eq!(since_last_full_seconds(&[row(0, 90, false)], row(3600, 85, false), TS + 3600), None);
     }
 }

@@ -131,6 +131,7 @@ impl Tracker {
             let age = (now - current.ts).max(0);
             estimate.stale_seconds = if age >= 120 { age } else { 0 };
         }
+        estimate.since_full_seconds = super::predict::since_last_full_seconds(rows, current, now);
         estimate
     }
 }

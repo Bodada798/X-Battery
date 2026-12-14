@@ -1045,6 +1045,7 @@ test("health advertises capture attachments without contacting GitHub", async ()
     captureAttachments: true,
     replyDiagnostics: true,
     userRepliesInThread: true,
+    replyAttachments: true,
   });
   assert.equal(state.github.calls.length, 0);
 });
@@ -1791,4 +1792,49 @@ test("thread with includeUserReplies=1 returns unescaped user follow-ups without
   assert.ok(!full.comments[1].body.includes("补充诊断信息"));
   assert.ok(!full.comments[1].body.includes("r-battery-reply:"));
   assert.ok(!full.comments[1].body.includes(KEY));
+});
+
+test("follow-up replies support optional screenshots and raw.jsonl capture attachments with clean thread summary", async () => {
+  const s = setup();
+  await s.coordinator.fetch(request("/feedback", body()));
+  const captureJsonl = [
+    JSON.stringify({
+      schema: 1, app: "X-Battery 1.5.27", started_unix_ms: 1797000000000,
+      vendor_id: 0x373b, product_id: 0x10c9, usage_page: 0xff02, usage: 2,
+      input_bytes: 17, output_bytes: 17, feature_bytes: 0,
+      scope: "single-interface", privacy: "anonymized",
+    }),
+    JSON.stringify({ kind: "transfer", elapsed_ms: 10, api: "input", success: true, hex: "08040000" }),
+    JSON.stringify({ kind: "end", reason: "user", transfers: 1 }),
+  ].join("\n") + "\n";
+  const replyPayload = {
+    schema: 1,
+    requestId: "22222222-3333-4444-8555-666666666666",
+    body: "已补上官方驱动截图和采集记录",
+    appVersion: "1.5.27",
+    diagnostics: "App: X-Battery 1.5.27\nVID/PID: 373B:10C9",
+    images: [{ name: "driver.png", mimeType: "image/png", dataBase64: PNG }],
+    capture: { name: "raw.jsonl", mimeType: "application/x-ndjson", dataBase64: Buffer.from(captureJsonl).toString("base64") },
+  };
+  const created = await s.coordinator.fetch(request("/feedback/123/replies", replyPayload, { key: KEY }));
+  assert.equal(created.status, 201);
+  assert.equal(s.bucket.puts, 2);
+  const rendered = s.github.comments[0].body;
+  assert.ok(rendered.includes("### 补充截图\n\n![补充截图 1](https://feedback.example.org/attachments/"));
+  assert.ok(rendered.includes("### 补充采集记录\n\n[下载 raw.jsonl](https://feedback.example.org/attachments/"));
+  assert.ok(rendered.includes("传输记录：1；步骤记录：0。"));
+
+  // 同一 requestId 修改附件必须返回 409 冲突。
+  assert.equal(
+    (await s.coordinator.fetch(request("/feedback/123/replies", { ...replyPayload, images: [] }, { key: KEY }))).status,
+    409
+  );
+
+  // 软件内拉取完整线程时，截图与采集段会被收拢为干净的尾部摘要，不泄出 Markdown 链接墙。
+  const threadRes = await s.coordinator.fetch(request("/feedback/123?includeUserReplies=1", undefined, { key: KEY }));
+  assert.equal(threadRes.status, 200);
+  const thread = await threadRes.json();
+  assert.equal(thread.comments.length, 1);
+  assert.equal(thread.comments[0].isMaintainer, false);
+  assert.equal(thread.comments[0].body, "已补上官方驱动截图和采集记录\n[已附带 1 张截图 · 采集记录 raw.jsonl]");
 });

@@ -716,11 +716,10 @@ pub(super) fn battery(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mu
 
     // ---- 续航明细 ----
     //
-    // 结论已经放到电量环下面了，这里不再重复整句，只留「怎么算出来的」，
+    // 结论已经放到电量环下面了，这里不再重复整句，只留「怎么算出来的」与「距上次充满已使用」，
     // 免得同一句话在一屏里出现两次。样本不足时这里才显示原因。
-    if d.estimate.known {
-        c.y += 14.0;
-        let line = if d.estimate.stale_seconds > 0 {
+    let base_line = if d.estimate.known {
+        Some(if d.estimate.stale_seconds > 0 {
             // 沿用旧结论时必须说明白，否则等于拿旧斜率冒充当前状态。
             crate::trf!(
                 "参考 {}前的估算 · 等待设备更新电量后刷新",
@@ -738,23 +737,27 @@ pub(super) fn battery(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mu
                 d.estimate.samples,
                 d.estimate.percent_per_hour
             )
-        };
-        p.text_wrap(
-            &line,
-            R::new(c.x + 6.0, c.y, c.w - 12.0, 36.0),
-            font::HINT,
-            t.text3,
-        );
-        c.y += 40.0;
+        })
     } else if !d.estimate.text.is_empty() {
+        Some(d.estimate.localized_text())
+    } else {
+        None
+    };
+    let detail_line = match (base_line, d.estimate.localized_since_full_text()) {
+        (Some(base), Some(since_full)) => Some(format!("{base} · {since_full}")),
+        (Some(base), None) => Some(base),
+        (None, Some(since_full)) => Some(since_full),
+        (None, None) => None,
+    };
+    if let Some(line) = detail_line {
         c.y += 14.0;
         p.text_wrap(
-            &d.estimate.localized_text(),
-            R::new(c.x + 6.0, c.y, c.w - 12.0, 36.0),
+            &line,
+            R::new(c.x + 6.0, c.y, c.w - 12.0, 44.0),
             font::HINT,
             t.text3,
         );
-        c.y += 40.0;
+        c.y += 48.0;
     }
 }
 

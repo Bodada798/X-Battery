@@ -14,8 +14,8 @@ impl Controls {
         self.label(if attached { text("已采集，提交反馈时可一并上传", "Captured; ready to upload with feedback") }
             else if status.started && status.data_frames == 0 { text("本次未采集到通信数据，可重新采集", "No traffic was captured; try again") }
             else if status.started { text("采集记录尚未附加，请查看结果", "Capture not attached; review the result") }
-            else if available { text("记录充电、开关机等操作，帮助排查问题", "Record charging and power changes to help diagnose issues") }
-            else { text("当前设备暂无可采集接口", "No capture interface is available for this device") },
+            else if available { text("点开始采集约 15 秒，期间打开官方驱动刷新或插拔充电线，自动打包上传", "Capture ~15s while refreshing the official driver or plugging in to charge") }
+            else { text("当前设备暂无可采集接口；可在下方说明官方驱动能否显示电量并附驱动链接", "No capture interface available; note if the official driver shows battery and share its link") },
             39.0, y + 37.0, 420.0, 28.0, 11.0, false, true);
         self.button(Action::Capture, if attached { text("查看记录", "View capture") }
             else if status.started { text("查看结果", "View result") } else { text("开始采集", "Capture") },
@@ -55,8 +55,8 @@ impl Controls {
         let status = crate::capture::status();
         let restored = if status.started { None } else { self.state.borrow().capture.clone() };
         let mut y = 0.0;
-        self.label(text("记录软件读取设备时的通信，帮助排查电量问题。同一接收器下其他外设的通信也可能被记录。",
-            "Record traffic while the app reads the device to diagnose battery issues. Other peripherals on the same receiver may also be recorded."),
+        self.label(text("记录软件读取设备时的通信，帮助排查电量问题。采集期间建议打开官方驱动刷新一次，或插拔充电线，以便捕获有效报文。",
+            "Record traffic while the app reads the device. During capture, refresh the official driver or plug/unplug the charging cable to record useful frames."),
             25.0, y, 610.0, 52.0, 12.0, false, true);
         y += 60.0;
         self.label(text("有数据时默认随反馈上传到公开的 GitHub 议题，无需登录。文件可能包含设备标识或输入信息，可在提交前查看并关闭附带。",
