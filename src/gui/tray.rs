@@ -5,45 +5,74 @@ pub(super) const TRAY_CALLBACK_MSG: u32 = 0x8000 + 100;
 /// Taskbar-adjacent strip callback. It routes into the same quick-view popup.
 pub(super) const TASKBAR_CALLBACK_MSG: u32 = 0x8000 + 101;
 
+// Shell 可能同时发送 WM_LBUTTONUP 和 NIN_SELECT，仅执行第一次通知。
+pub(super) const NIN_SELECT: u32 = 0x0400;
+pub(super) const NIN_KEYSELECT: u32 = 0x0401;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TrayAction {
+    Open,
+    Close,
+    Main,
+    Menu,
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct TrayClicks {
-    pub(super) pending: Option<(u32, bool)>,
-    pub(super) pressed_was_open: Option<bool>,
-    pub(super) suppress_release: bool,
+    pressed_was_open: Option<bool>,
+    last_release: Option<u32>,
+    suppress_release: bool,
 }
 
 impl TrayClicks {
-    pub(super) fn press(&mut self, was_open: bool) {
-        self.pressed_was_open = Some(was_open);
-        self.suppress_release = false;
-    }
-
-    pub(super) fn release(&mut self, timestamp: u32, was_open: bool) -> bool {
-        if self.suppress_release || self.pending.is_some() {
-            return false;
+    /// 首次松开马上切换面板。只记录时间戳来识别重复通知和随后的双击。
+    pub(super) fn handle(
+        &mut self,
+        event: u32,
+        timestamp: u32,
+        interval: u32,
+        was_open: bool,
+    ) -> Option<TrayAction> {
+        use winapi::um::winuser::{
+            WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP,
+        };
+        let recent = self.last_release.is_some_and(|t| timestamp.wrapping_sub(t) <= interval);
+        let toggle = |open| if open { TrayAction::Close } else { TrayAction::Open };
+        match event {
+            WM_LBUTTONDOWN => {
+                self.pressed_was_open = Some(was_open);
+                self.suppress_release = false;
+                None
+            }
+            WM_LBUTTONUP | NIN_SELECT => {
+                if self.suppress_release || (self.pressed_was_open.is_none() && recent) {
+                    return None;
+                }
+                self.last_release = Some(timestamp);
+                Some(toggle(self.pressed_was_open.take().unwrap_or(was_open)))
+            }
+            WM_LBUTTONDBLCLK if !self.suppress_release => {
+                self.last_release = None;
+                if recent {
+                    self.pressed_was_open = None;
+                    self.suppress_release = true;
+                    Some(TrayAction::Main)
+                } else {
+                    // 只有来自这个托盘图标的连续点击才打开主窗口。
+                    self.pressed_was_open = Some(was_open);
+                    None
+                }
+            }
+            NIN_KEYSELECT => {
+                *self = Self::default();
+                Some(toggle(was_open))
+            }
+            WM_RBUTTONUP | WM_CONTEXTMENU => {
+                *self = Self::default();
+                Some(TrayAction::Menu)
+            }
+            _ => None,
         }
-        self.pending = Some((timestamp, self.pressed_was_open.take().unwrap_or(was_open)));
-        true
-    }
-
-    pub(super) fn double_click(&mut self, timestamp: u32, interval: u32) -> bool {
-        if self.suppress_release {
-            return false;
-        }
-        let valid = self.pending.take().is_some_and(|(first, _)| {
-            timestamp.wrapping_sub(first) <= interval
-        });
-        self.pressed_was_open = None;
-        self.suppress_release = valid;
-        valid
-    }
-
-    pub(super) fn finish_single(&mut self) -> Option<bool> {
-        self.pending.take().map(|(_, was_open)| was_open)
-    }
-
-    pub(super) fn cancel(&mut self) {
-        *self = Self::default();
     }
 }
 
@@ -144,8 +173,12 @@ impl TrayCtl {
             let reading = readings.iter().find(|r| r.key == key);
             let pref = cfg.tray_for(&key);
             let content = crate::tray_prefs::TrayContent::Number;
-            let tip = reading
-                .map(|r| {
+            let dual = cfg.tray_icon_style.is_dual()
+                .then(|| crate::tray_icon::DualIcon::from_readings(cfg, readings));
+            let tip = if let Some(icon) = &dual {
+                icon.tooltip(cfg, readings)
+            } else {
+                reading.map(|r| {
                     format!(
                         "{} · {}{}",
                         cfg.device_name(r),
@@ -169,13 +202,14 @@ impl TrayCtl {
                 })
                 .unwrap_or_else(|| {
                     if cfg.tray_device.is_some() && !readings.is_empty() {
-                        format!("{} · {}", cfg.tray_name(), crate::tr!("未连接"))
+                        format!("{} · {}", cfg.tray_name(crate::settings::TraySlot::Primary), crate::tr!("未连接"))
                     } else {
                         crate::tr!("X-Battery · 打开设备页面").to_string()
                     }
-                });
+                })
+            };
             let signature = format!(
-                "{:?}:{pref:?}:{content:?}:{:?}:{}:{}:{tip}",
+                "{:?}:{pref:?}:{content:?}:{:?}:{dual:?}:{}:{}:{tip}",
                 reading,
                 cfg.tray_icon_style,
                 crate::tray_icon::icon_size(),
@@ -195,7 +229,9 @@ impl TrayCtl {
                     Some(h)
                 }
             };
-            let icon = if let Some(r) = number_reading(reading, cfg) {
+            let icon = if let Some(icon) = dual {
+                icon.render(cfg.tray_icon_style).or_else(app_icon)
+            } else if let Some(r) = number_reading(reading, cfg) {
                 crate::tray_icon::render_device(
                     r.display_percent(),
                     r.is_charging(),
@@ -227,9 +263,14 @@ impl TrayCtl {
                     }
                 }
             } else {
-                // Mock runs have a separate mutex; also keep their tray GUID
-                // separate so previewing cannot replace the real app's entry.
-                let slot = if crate::mock::enabled() { 128 } else { 0 };
+                // Keep tests and previews from replacing the real app's tray GUID.
+                let slot = if cfg!(test) {
+                    254
+                } else if crate::mock::enabled() {
+                    128
+                } else {
+                    0
+                };
                 if let Some(id) = add(icon, &tip, slot) {
                     entries.push(TrayEntry {
                         present: true,
@@ -253,14 +294,14 @@ impl TrayCtl {
         self.enabled.get() && self.entries.borrow().iter().any(|entry| entry.present)
     }
 
-    pub(super) fn device_for_callback(&self, wp: usize, lp: isize) -> Option<String> {
+    pub(super) fn callback_id(&self, wp: usize, lp: isize) -> Option<win32::TrayId> {
         let v4 = (lp as u32) >> 16;
         let uid = if v4 != 0 { v4 } else { wp as u32 };
         self.entries
             .borrow()
             .iter()
             .find(|e| e.present && e.id.uid == uid)
-            .map(|e| e.key.clone())
+            .map(|e| e.id)
     }
 
     pub(super) fn re_add(&self) {
@@ -308,6 +349,47 @@ mod tests {
         cfg.tray_icon_style = crate::settings::TrayIconStyle::AppIcon;
         tray.sync_with(&[], &cfg, |_, _, _| panic!("lost icon requires add"), |_, _, slot| Some(id(slot)));
         assert!(tray.available());
+    }
+
+    #[test]
+    fn dual_styles_update_the_same_icon_for_both_slots_and_extra_devices() {
+        use crate::settings::TrayIconStyle;
+        let tray = TrayCtl::new(std::ptr::null_mut());
+        let mut devices = crate::mock::parse("mouse|Mouse|76|0\nkeyboard|Keyboard|100|0\nheadset|Headset|50|0");
+        let mut cfg = Settings { tray_icon_style: TrayIconStyle::StackedBatteries, ..Default::default() };
+        cfg.ensure_tray_device(&devices);
+        let adds = Cell::new(0);
+        let updates = Cell::new(0);
+        let sync = |cfg: &Settings, devices: &[DeviceReading]| {
+            tray.sync_with(devices, cfg, |id, icon, _| {
+                assert_eq!(id.uid, 700);
+                assert!(!icon.is_null());
+                updates.set(updates.get() + 1);
+                true
+            }, |icon, tip, slot| {
+                assert!(!icon.is_null());
+                assert!(tip.contains("76%") && tip.contains("100%"));
+                adds.set(adds.get() + 1);
+                Some(win32::TrayId { guid: win32::tray_guid_at(slot), uid: 700, uses_guid: false })
+            });
+            assert_eq!(tray.entries.borrow().len(), 1);
+        };
+        sync(&cfg, &devices);
+        sync(&cfg, &devices);
+        assert_eq!(updates.get(), 0);
+        devices[1].battery.as_mut().unwrap().percent = Some(65);
+        sync(&cfg, &devices);
+        cfg.tray_icon_style = TrayIconStyle::ConcentricRings;
+        sync(&cfg, &devices);
+        devices[2].battery.as_mut().unwrap().percent = Some(12);
+        sync(&cfg, &devices);
+        assert!(tray.entries.borrow()[0].tip.lines().next().unwrap().contains("Headset"));
+        cfg.set_device_low_threshold(&devices[2].key, Some(5));
+        sync(&cfg, &devices);
+        devices[0].connected = false;
+        sync(&cfg, &devices);
+        assert_eq!(updates.get(), 5);
+        assert_eq!(adds.get(), 1);
     }
 
     #[test]

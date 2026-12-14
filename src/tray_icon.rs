@@ -5,6 +5,17 @@ use core::ptr;
 
 use crate::win32::Handle;
 
+mod dual;
+pub(crate) use dual::DualIcon;
+
+fn system_theme() -> &'static crate::ui::theme::Theme {
+    if crate::autostart::system_uses_light_theme() {
+        &crate::ui::theme::LIGHT
+    } else {
+        &crate::ui::theme::DARK
+    }
+}
+
 /// 图标布局基准尺寸。
 pub const ICON_SIZE: i32 = 32;
 pub fn render_device(
@@ -13,11 +24,7 @@ pub fn render_device(
     kind: crate::tray_prefs::TrayKind,
     content: crate::tray_prefs::TrayContent,
 ) -> Option<Handle> {
-    let theme = if crate::autostart::system_uses_light_theme() {
-        &crate::ui::theme::LIGHT
-    } else {
-        &crate::ui::theme::DARK
-    };
+    let theme = system_theme();
     render_device_at(level, charging, kind, content, theme, icon_size())
 }
 
@@ -28,6 +35,16 @@ fn render_device_at(
     content: crate::tray_prefs::TrayContent,
     theme: &crate::ui::theme::Theme,
     size: i32,
+) -> Option<Handle> {
+    render_with(theme, size, |p| {
+        paint_device_content(p, level, charging, kind, content, theme, 0.0);
+    })
+}
+
+fn render_with(
+    theme: &crate::ui::theme::Theme,
+    size: i32,
+    paint: impl FnOnce(&mut crate::ui::gfx::Painter),
 ) -> Option<Handle> {
     use crate::ui::gfx::Painter;
     use gdiplus::*;
@@ -55,9 +72,7 @@ fn render_device_at(
         GdipGraphicsClear(graphics, 0);
         GdipSetSmoothingMode(graphics, 4);
         GdipSetTextRenderingHint(graphics, 4);
-        let painted = Painter::on_graphics(graphics, theme, 32.0, size as f32 / 32.0, |p| {
-            paint_device_content(p, level, charging, kind, content, theme, 0.0);
-        });
+        let painted = Painter::on_graphics(graphics, theme, 32.0, size as f32 / 32.0, paint);
         GdipDeleteGraphics(graphics);
         let mut icon = ptr::null_mut();
         let result = painted.is_some() && GdipCreateHICONFromBitmap(bitmap, &mut icon) == 0;

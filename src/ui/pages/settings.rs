@@ -226,10 +226,12 @@ fn settings_general(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
 
 fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     c.h2(p, crate::tr!("托盘与任务栏"), true);
+    use crate::settings::{TrayIconStyle, TraySlot};
+    let style = d.cfg.tray_icon_style;
     let show_tray_device = d.cfg.shows_tray_battery_device();
     let rows = 2
         + 3 * usize::from(d.cfg.taskbar_widget_enabled)
-        + usize::from(show_tray_device);
+        + usize::from(show_tray_device) + usize::from(style.is_dual());
     let card = c.card(p, layout::ROW_H * rows as f32);
     let mut y = card.y;
     {
@@ -317,41 +319,54 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
         y += layout::ROW_H;
     }
     {
-        let area = row_area(card, y);
-        let ctl = row_label(
-            p,
-            area,
-            crate::ui::feedback::text("托盘图标样式", "Tray icon style"),
-            Some(crate::ui::feedback::text(
-                "托盘始终保留，电量不可用时显示软件图标",
-                "Always available; shows the app icon when battery is unavailable",
-            )),
-            168.0,
-        );
-        let sel = usize::from(d.cfg.tray_icon_style == crate::settings::TrayIconStyle::BatteryNumber);
+        let mut area = row_area(card, y);
+        if style.is_dual() {
+            crate::tray_icon::DualIcon::from_readings(d.cfg, d.readings)
+                .paint(p, style, area.x, area.cy() - 16.0);
+            area.x += 46.0;
+            area.w -= 46.0;
+        }
+        let hint = match style {
+            TrayIconStyle::AppIcon => crate::tr!("单击查看全部设备"),
+            TrayIconStyle::BatteryNumber => crate::tr!("无读数时显示软件图标"),
+            TrayIconStyle::StackedBatteries => crate::tr!("其他设备低电量时，右侧显示红点"),
+            TrayIconStyle::ConcentricRings => crate::tr!("其他设备低电量时，圆心显示红点"),
+        };
+        let ctl = row_label(p, area, crate::tr!("托盘显示样式"), Some(hint), 308.0);
+        let styles = TrayIconStyle::ALL;
         segmented(
             p,
             ui,
-            R::new(ctl.x, ctl.cy() - 15.0, 168.0, 30.0),
-            &[
-                crate::ui::feedback::text("软件图标", "App icon"),
-                crate::ui::feedback::text("电量数字", "Battery"),
-            ],
-            sel,
-            |i| {
-                Act::SetTrayIconStyle(if i == 0 {
-                    crate::settings::TrayIconStyle::AppIcon
-                } else {
-                    crate::settings::TrayIconStyle::BatteryNumber
-                })
-            },
+            R::new(ctl.x, ctl.cy() - 16.0, ctl.w, 32.0),
+            &styles.map(TrayIconStyle::label),
+            styles.iter().position(|s| *s == style).unwrap_or(0),
+            |i| Act::SetTrayIconStyle(styles[i]),
         );
         if show_tray_device {
             row_rule(p, card, area);
         }
         y += layout::ROW_H;
     }
-    if show_tray_device {
+    if style.is_dual() {
+        for slot in TraySlot::BOTH {
+            let area = row_area(card, y);
+            let first = slot == TraySlot::Primary;
+            let hint = if first {
+                crate::tr!("切换双设备样式时保留所选设备")
+            } else {
+                crate::tr!("选择另一位置的设备可交换位置")
+            };
+            let ctl = row_label(p, area, slot.label(style), Some(hint), 232.0);
+            drop_button(
+                p, ui, R::new(ctl.x, ctl.cy() - 15.0, ctl.w, 30.0),
+                if first { Drop::TrayDevice } else { Drop::TraySecondary }, d,
+            );
+            if first {
+                row_rule(p, card, area);
+            }
+            y += layout::ROW_H;
+        }
+    } else if show_tray_device {
         let area = row_area(card, y);
         let ctl = row_label(
             p,
@@ -1064,36 +1079,24 @@ pub fn draw_onboarding_dialog(p: &mut Painter, ui: &mut Ui, win_w: f32, win_h: f
     }
     y += 46.0;
 
-    // 托盘始终保留，只选择显示样式。
-    let row4 = R::new(r.x + pad, y, inner_w, 42.0);
+    // 首次使用时也可直接选择一个双设备图标。
+    let row4 = R::new(r.x + pad, y, inner_w, 46.0);
     p.text(
-        crate::ui::feedback::text("托盘图标样式", "Tray icon style"),
-        R::new(row4.x + 2.0, row4.y + 1.0, row4.w - 190.0, 20.0),
-        13.0,
-        true,
-        t.text,
-        Align::Left,
+        crate::tr!("托盘显示样式"),
+        R::new(row4.x + 2.0, row4.y, row4.w - 2.0, 20.0),
+        13.0, true, t.text, Align::Left,
     );
-    p.text(
-        crate::ui::feedback::text("托盘始终保留，右键可打开主页。", "The tray stays available; right-click to open Home."),
-        R::new(row4.x + 2.0, row4.y + 22.0, row4.w - 2.0, 18.0),
-        11.5,
-        false,
-        t.text3,
-        Align::Left,
-    );
-    for (index, (style, label)) in [
-        (crate::settings::TrayIconStyle::AppIcon, crate::ui::feedback::text("软件图标", "App icon")),
-        (crate::settings::TrayIconStyle::BatteryNumber, crate::ui::feedback::text("电量数字", "Battery")),
-    ].into_iter().enumerate() {
-        let rect = R::new(row4.right() - 174.0 + index as f32 * 90.0, row4.y, 84.0, 24.0);
+    let item_w = (inner_w - 18.0) / 4.0;
+    for (index, style) in crate::settings::TrayIconStyle::ALL.into_iter().enumerate() {
+        let label = style.label();
+        let rect = R::new(row4.x + index as f32 * (item_w + 6.0), row4.y + 22.0, item_w, 24.0);
         let active = ui.onboarding.tray_style == style;
         p.round(rect, 6.0, if active { with_alpha(t.accent, 0x24) } else { t.card });
         p.round_stroke(rect, 6.0, if active { t.accent } else { t.border }, 1.0);
         p.text(label, rect, 11.5, active, if active { t.accent } else { t.text2 }, Align::Center);
         ui.dialog_hot(rect, Act::SelectOnboardingTrayStyle(style));
     }
-    y += 50.0;
+    y += 56.0;
 
     // 快捷操作指引卡片（托盘快捷面板 + DPI/回报率切换 + 右键直达设备详情）
     let tips_bottom = r.bottom() - 56.0;

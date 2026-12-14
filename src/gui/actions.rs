@@ -56,6 +56,9 @@ impl<'a> UiEnv<'a> {
         }
         let mut snapshot = shared.cfg.clone();
         f(&mut snapshot);
+        if snapshot.shows_tray_battery_device() && snapshot.tray_icon_style != shared.cfg.tray_icon_style {
+            snapshot.ensure_tray_device(&shared.readings);
+        }
         if let Err(error) = (self.save_settings)(&snapshot) {
             drop(shared);
             let error = crate::trf!("✘ 保存设置失败：{e}", e = error);
@@ -68,6 +71,28 @@ impl<'a> UiEnv<'a> {
         drop(shared);
         crate::i18n::apply(language);
         Ok(())
+    }
+
+    pub(super) fn pin_tray_device(&self, key: &str, slot: crate::settings::TraySlot) {
+        let reading = lock_shared(self.shared).readings.iter().find(|r| r.key == key).cloned();
+        let Some(reading) = reading else { return };
+        if self.set_cfg(|cfg| {
+            cfg.bind_tray_device(slot, &reading);
+            if !cfg.tray_icon_style.is_dual() && slot == crate::settings::TraySlot::Primary {
+                cfg.tray_icon_style = crate::settings::TrayIconStyle::BatteryNumber;
+            }
+        }).is_ok() {
+            self.sync_tray();
+            self.canvas.repaint_now();
+        }
+    }
+
+    fn sync_tray(&self) {
+        let (readings, cfg) = {
+            let shared = lock_shared(self.shared);
+            (shared.readings.clone(), shared.cfg.clone())
+        };
+        self.tray.sync(&readings, &cfg);
     }
 
     pub(super) fn submit(&self, cmd: Cmd) -> bool {
@@ -149,21 +174,14 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
             });
             env.canvas.repaint_now();
         }
-        Act::ToggleDeviceTray => {
+        Act::ToggleDeviceTray | Act::SetSecondaryTrayDevice => {
             if let Some(key) = env.canvas.with_ui(|u| u.selected_device.clone()) {
-                let reading = lock_shared(env.shared)
-                    .readings
-                    .iter()
-                    .find(|r| r.key == key)
-                    .cloned();
-                if let Some(reading) = reading {
-                    if env.set_cfg(|c| {
-                        c.tray_device = Some(key);
-                        c.tray_device_name = reading.name;
-                        c.tray_icon_style = crate::settings::TrayIconStyle::BatteryNumber;
-                    }).is_err() { return; }
-                    env.canvas.repaint_now();
-                }
+                let slot = if a == Act::SetSecondaryTrayDevice {
+                    crate::settings::TraySlot::Secondary
+                } else {
+                    crate::settings::TraySlot::Primary
+                };
+                env.pin_tray_device(&key, slot);
             }
         }
         Act::ToggleDeviceTaskbar => {
@@ -279,29 +297,13 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
             if env.set_cfg(|c| c.tray_icon_style = style).is_err() {
                 return;
             }
-            if style == crate::settings::TrayIconStyle::AppIcon {
-                env.canvas.with_ui_mut(|u| {
-                    if u.open_drop() == Some(Drop::TrayDevice) {
-                        u.set_open_drop(None);
-                    }
-                });
-            }
-            let (readings, cfg) = {
-                let s = lock_shared(env.shared);
-                (s.readings.clone(), s.cfg.clone())
-            };
-            env.tray.sync(&readings, &cfg);
-            env.say(match style {
-                crate::settings::TrayIconStyle::BatteryNumber => crate::ui::feedback::text(
-                    "✔ 托盘图标已切换为电量数字",
-                    "✔ Tray icon switched to battery digits",
-                ),
-                crate::settings::TrayIconStyle::AppIcon => crate::ui::feedback::text(
-                    "✔ 托盘图标已切换为软件图标",
-                    "✔ Tray icon switched to app icon",
-                ),
+            env.canvas.with_ui_mut(|u| {
+                if u.open_drop().is_some_and(|d| d.tray_slot().is_some() || d == Drop::TaskbarMonitor) {
+                    u.set_open_drop(None);
+                }
             });
-            env.canvas.repaint_now();
+            env.sync_tray();
+            env.say(crate::trf!("✔ 托盘图标已切换为{}", style.label()));
         }
 
         Act::SetLowBatteryThreshold(pct) => {
@@ -703,7 +705,7 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
             {
                 return;
             }
-            env.tray.set_visibility(true);
+            env.sync_tray();
             env.canvas.with_ui_mut(|u| u.show_onboarding_dialog = false);
             if draft.autostart {
                 if !env.submit(Cmd::AutoStart(true)) {
@@ -870,21 +872,10 @@ pub(super) fn pick_drop(env: &UiEnv, d: Drop, idx: usize) {
         return;
     }
 
-    if d == Drop::TrayDevice {
+    if let Some(slot) = d.tray_slot() {
         let key = env.canvas.with_ui(|u| u.tray_device_keys.get(idx).cloned());
-        let reading = key.and_then(|key| {
-            lock_shared(env.shared)
-                .readings
-                .iter()
-                .find(|r| r.key == key)
-                .cloned()
-        });
-        if let Some(reading) = reading {
-            if env.set_cfg(|cfg| {
-                cfg.tray_device = Some(reading.key);
-                cfg.tray_device_name = reading.name;
-            }).is_err() { return; }
-            env.canvas.repaint_now();
+        if let Some(key) = key {
+            env.pin_tray_device(&key, slot);
         }
         return;
     }
@@ -921,7 +912,7 @@ pub(super) fn pick_drop(env: &UiEnv, d: Drop, idx: usize) {
                 }
             }
         }
-        Drop::TrayDevice | Drop::TaskbarMonitor => {}
+        Drop::TrayDevice | Drop::TraySecondary | Drop::TaskbarMonitor => {}
         Drop::TrayKind => {
             if let Some(key) = env.canvas.with_ui(|u| u.selected_device.clone()) {
                 if let Some(kind) = crate::tray_prefs::TrayKind::ALL.get(code) {

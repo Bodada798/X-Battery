@@ -733,6 +733,11 @@ impl<'a> Painter<'a> {
         obj.clear();
         Some(())
     }
+    /// GDI+ 画笔使用物理像素，图标等需按布局等比缩放的描边用此系数换算。
+    pub(crate) fn device_scale(&self) -> f32 {
+        self.scale
+    }
+
     /// 整块是否在可见区内。
     fn visible(&self, r: R) -> bool {
         r.y < self.clip.bottom()

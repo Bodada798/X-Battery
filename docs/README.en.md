@@ -138,8 +138,25 @@
 ### Three Steps to Start
 
 1. **Connect &amp; launch**: Connect peripherals using a supported mode from the [compatibility guide](COMPATIBILITY.en.md); X-Battery discovers devices and populates battery and settings automatically.
-2. **Quick view &amp; controls**: Click the taskbar battery strip or numeric tray icon to open quick view, or double-click for the main window. Left-click any device to expand its inline controls/drawer, or right-click to jump straight to Device Details.
+2. **Quick view &amp; controls**: Click the taskbar battery strip or tray icon to open quick view, or double-click for the main window. Left-click any device to expand its inline controls/drawer, or right-click to jump straight to Device Details.
 3. **Customize**: Rename devices, override icons, toggle taskbar visibility and set per-device low-battery thresholds in device details; adjust taskbar side (Left / Right), global low-battery threshold, full-charge alerts, theme, language (Follow system / 简体中文 / English), refresh interval and startup behavior in **Settings**.
+
+### Show two devices in one tray icon
+
+Open **Settings → Battery & tray → Tray icon style** and select **Stacked** or **Rings**. Changing the tray style keeps your taskbar settings. To use only the tray icon, turn off the taskbar battery strip on the same page.
+
+- Both styles share the same devices. The top battery maps to the outer ring and the bottom battery to the inner ring. Selecting the device in the other position swaps them. Disconnected devices keep their position in gray.
+- A pinned device turns red when low or green while charging. A red dot on the right of the batteries or in the center of the rings indicates another device is low. Each device uses its own low-battery threshold when set.
+- Hover to check names and levels, or click to see all devices. Expand a device in quick view to change its tray position, or right-click to open Device Details.
+
+<details>
+<summary>View both tray styles and pinning controls (Chinese UI)</summary>
+
+![Stacked batteries and rings for a mouse and keyboard, with a red dot when the headset is low](images/tray-dual.png)
+
+![Choose pinned devices in Settings or change their positions in quick view](images/tray-settings.png)
+
+</details>
 
 ### Latest Release `v1.5.21`
 

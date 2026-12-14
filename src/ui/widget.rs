@@ -69,10 +69,21 @@ pub enum Drop {
     CloseMode,
     TrayKind,
     TrayDevice,
+    TraySecondary,
     TaskbarMonitor,
     DeviceLowThreshold,
     Language,
     UiScale,
+}
+
+impl Drop {
+    pub fn tray_slot(self) -> Option<crate::settings::TraySlot> {
+        match self {
+            Self::TrayDevice => Some(crate::settings::TraySlot::Primary),
+            Self::TraySecondary => Some(crate::settings::TraySlot::Secondary),
+            _ => None,
+        }
+    }
 }
 
 /// [`Drop::Palette`] 里代表「灯光颜色」的槽位值。
@@ -186,6 +197,7 @@ pub enum Act {
     ReorderDevice(usize, usize, u64),
     RenameDevice,
     ToggleDeviceTray,
+    SetSecondaryTrayDevice,
     ToggleDeviceTaskbar,
     /// 切页。
     Nav(Page),
