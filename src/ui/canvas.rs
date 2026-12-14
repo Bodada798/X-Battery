@@ -2028,14 +2028,14 @@ mod animation_tests {
             ui.sync_devices(&readings);
             ui.selected_device = Some("fedcba9876543210".into());
         });
-        let tray_enabled = Rc::new(std::cell::Cell::new(false));
-        let tray_flag = Rc::clone(&tray_enabled);
+        use crate::settings::TrayIconStyle;
+        let tray_style = Rc::new(std::cell::Cell::new(TrayIconStyle::AppIcon));
+        let current_style = Rc::clone(&tray_style);
         let estimate = crate::history::Estimate::default();
         let audio = crate::audio::Snapshot::default();
         fixture.canvas.set_painter(Box::new(move |inner, fonts, ui, args| {
             let cfg = crate::settings::Settings {
-                tray_icon_style: if tray_flag.get() { crate::settings::TrayIconStyle::BatteryNumber }
-                    else { crate::settings::TrayIconStyle::AppIcon },
+                tray_icon_style: current_style.get(),
                 tray_device: Some("0123456789abcdef".into()),
                 ..Default::default()
             };
@@ -2058,8 +2058,9 @@ mod animation_tests {
             draw_frame(inner, fonts, ui, args, &crate::ui::theme::LIGHT, &data)
         }));
 
-        for enabled in [false, true] {
-            tray_enabled.set(enabled);
+        for style in TrayIconStyle::ALL {
+            let enabled = style != TrayIconStyle::AppIcon;
+            tray_style.set(style);
             fixture.canvas.with_ui_mut(|ui| ui.page = Page::Battery);
             fixture.canvas.repaint_now();
             let has_device_btn = fixture.canvas.with_ui(|ui| {
@@ -2069,6 +2070,7 @@ mod animation_tests {
                 ui.hots.iter().any(|h| h.act == Act::RenameDevice)
             });
             assert_eq!(has_device_btn, enabled);
+            assert_eq!(fixture.canvas.with_ui(|ui| ui.hots.iter().any(|h| h.act == Act::SetSecondaryTrayDevice)), style.is_dual());
             assert!(has_rename_btn);
 
             fixture.canvas.with_ui_mut(|ui| {
@@ -2086,6 +2088,12 @@ mod animation_tests {
                     && ui.hots.iter().any(|h| h.act == Act::OpenDrop(crate::ui::widget::Drop::TaskbarMonitor))
             });
             assert_eq!(has_tray_drop, enabled);
+            fixture.canvas.with_ui(|ui| {
+                for option in TrayIconStyle::ALL {
+                    assert!(ui.hots.iter().any(|h| h.act == Act::SetTrayIconStyle(option)));
+                }
+                assert_eq!(ui.hots.iter().any(|h| h.act == Act::OpenDrop(Drop::TraySecondary)), style.is_dual());
+            });
             assert!(has_switches);
         }
     }

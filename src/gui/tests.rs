@@ -156,6 +156,9 @@ use super::actions::apply_edit;
             Act::PickDrop(Drop::TrayKind, 2), Act::PickDrop(Drop::Refresh, 0),
             Act::PickDrop(Drop::CacheTtl, 0), Act::PickDrop(Drop::CloseMode, 2),
             Act::SetTrayIconStyle(crate::settings::TrayIconStyle::BatteryNumber), Act::Toggle(Pref::TaskbarWidget),
+            Act::SetTrayIconStyle(crate::settings::TrayIconStyle::StackedBatteries),
+            Act::SetTrayIconStyle(crate::settings::TrayIconStyle::ConcentricRings),
+            Act::PickDrop(Drop::TraySecondary, 1),
             Act::Toggle(Pref::LowBatteryNotify),
         ]
     }
@@ -372,6 +375,31 @@ use super::actions::apply_edit;
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn dual_styles_preserve_the_taskbar_preference_and_pinned_devices() {
+        use crate::settings::{TrayIconStyle, TraySlot};
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let fixture = Fixture::new();
+        let env = fixture.env(&|_| Ok(()));
+        assert!(env.cfg().taskbar_widget_enabled);
+        handle_act(Act::SetTrayIconStyle(TrayIconStyle::StackedBatteries), &env);
+        assert!(env.cfg().taskbar_widget_enabled);
+        handle_act(Act::PickDrop(Drop::TraySecondary, 1), &env);
+        assert_eq!(env.cfg().tray_key(TraySlot::Secondary), Some(SECOND_DEVICE));
+        handle_act(Act::Toggle(Pref::TaskbarWidget), &env);
+        handle_act(Act::SetTrayIconStyle(TrayIconStyle::ConcentricRings), &env);
+        assert!(!env.cfg().taskbar_widget_enabled);
+        handle_act(Act::Toggle(Pref::TaskbarWidget), &env);
+        assert!(env.cfg().taskbar_widget_enabled);
+        assert_eq!(env.cfg().tray_key(TraySlot::Primary), Some(FIRST_DEVICE));
+        assert_eq!(env.cfg().tray_key(TraySlot::Secondary), Some(SECOND_DEVICE));
+        handle_act(Act::ToggleDeviceTray, &env);
+        assert_eq!(env.cfg().tray_key(TraySlot::Primary), Some(SECOND_DEVICE));
+        handle_act(Act::SetSecondaryTrayDevice, &env);
+        assert_eq!(env.cfg().tray_key(TraySlot::Secondary), Some(SECOND_DEVICE));
+        assert_eq!(env.cfg().tray_icon_style, TrayIconStyle::ConcentricRings);
     }
 
     #[test]

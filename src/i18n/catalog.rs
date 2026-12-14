@@ -84,6 +84,26 @@ macro_rules! tr {
     ("性能") => { if $crate::i18n::english() { "Performance" } else { "性能" } };
     ("灯光") => { if $crate::i18n::english() { "Lighting" } else { "灯光" } };
     ("按键") => { if $crate::i18n::english() { "Buttons" } else { "按键" } };
+    ("外环") => { if $crate::i18n::english() { "Outer" } else { "外环" } };
+    ("内环") => { if $crate::i18n::english() { "Inner" } else { "内环" } };
+    ("上层") => { if $crate::i18n::english() { "Top" } else { "上层" } };
+    ("下层") => { if $crate::i18n::english() { "Bottom" } else { "下层" } };
+    ("软件图标") => { if $crate::i18n::english() { "App icon" } else { "软件图标" } };
+    ("电量数字") => { if $crate::i18n::english() { "Battery" } else { "电量数字" } };
+    ("双层电池") => { if $crate::i18n::english() { "Stacked" } else { "双层电池" } };
+    ("同心圆环") => { if $crate::i18n::english() { "Rings" } else { "同心圆环" } };
+    ("托盘常驻位置") => { if $crate::i18n::english() { "Tray position" } else { "托盘常驻位置" } };
+    ("选择此设备在托盘图标中的位置") => { if $crate::i18n::english() { "Choose where this device appears in the icon" } else { "选择此设备在托盘图标中的位置" } };
+    ("单击查看全部设备") => { if $crate::i18n::english() { "Click to see all devices" } else { "单击查看全部设备" } };
+    ("无读数时显示软件图标") => { if $crate::i18n::english() { "Show the app icon when unavailable" } else { "无读数时显示软件图标" } };
+    ("其他设备低电量时，右侧显示红点") => { if $crate::i18n::english() { "Red dot on right for other low batteries" } else { "其他设备低电量时，右侧显示红点" } };
+    ("其他设备低电量时，圆心显示红点") => { if $crate::i18n::english() { "Red dot in center for other low batteries" } else { "其他设备低电量时，圆心显示红点" } };
+    ("托盘显示样式") => { if $crate::i18n::english() { "Tray icon style" } else { "托盘显示样式" } };
+    ("切换双设备样式时保留所选设备") => { if $crate::i18n::english() { "Both styles share the same devices" } else { "切换双设备样式时保留所选设备" } };
+    ("选择另一位置的设备可交换位置") => { if $crate::i18n::english() { "Select the other device to swap positions" } else { "选择另一位置的设备可交换位置" } };
+    ("红点提醒") => { if $crate::i18n::english() { "Red dot" } else { "红点提醒" } };
+    ("确认中") => { if $crate::i18n::english() { "Checking" } else { "确认中" } };
+    ("未知") => { if $crate::i18n::english() { "Unknown" } else { "未知" } };
     ("托盘显示") => { if $crate::i18n::english() { "System tray" } else { "托盘显示" } };
     ("在托盘显示电量") => { if $crate::i18n::english() { "Show battery in tray" } else { "在托盘显示电量" } };
     ("仅控制这台设备") => { if $crate::i18n::english() { "For this device only" } else { "仅控制这台设备" } };
@@ -403,6 +423,9 @@ macro_rules! tr {
 
 #[macro_export]
 macro_rules! trf {
+    ("✔ 托盘图标已切换为{}", $($args:tt)*) => { if $crate::i18n::english() { format!("✔ Tray icon set to {}", $($args)*) } else { format!("✔ 托盘图标已切换为{}", $($args)*) } };
+    ("低电量 {} · {}", $($args:tt)*) => { if $crate::i18n::english() { format!("Low {} · {}", $($args)*) } else { format!("低电量 {} · {}", $($args)*) } };
+    ("缓存 {}", $($args:tt)*) => { if $crate::i18n::english() { format!("Last {}", $($args)*) } else { format!("缓存 {}", $($args)*) } };
     ("设备未接受该项查询（错误码 {code:02x}）", $($args:tt)*) => { if $crate::i18n::english() { format!("Device rejected query (code {code:02x})", $($args)*) } else { format!("设备未接受该项查询（错误码 {code:02x}）", $($args)*) } };
     ("{} 台设备", $($args:tt)*) => { if $crate::i18n::english() { format!("{} devices", $($args)*) } else { format!("{} 台设备", $($args)*) } };
     ("应用当前纯色 ({hex_now})", $($args:tt)*) => { if $crate::i18n::english() { format!("Apply color ({hex_now})", $($args)*) } else { format!("应用当前纯色 ({hex_now})", $($args)*) } };

@@ -528,7 +528,26 @@ fn device_tray_settings(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) 
         + usize::from(d.cfg.taskbar_widget_enabled);
     let card = c.card(p, layout::ROW_H * rows as f32);
     let mut y = card.y;
-    if show_tray_device {
+    if d.cfg.tray_icon_style.is_dual() {
+        let area = row_area(card, y);
+        let ctl = row_label(
+            p,
+            area,
+            crate::tr!("托盘常驻位置"),
+            Some(crate::tr!("选择此设备在托盘图标中的位置")),
+            158.0,
+        );
+        for (i, slot) in crate::settings::TraySlot::BOTH.into_iter().enumerate() {
+            let active = d.cfg.tray_slot(&device.key) == Some(slot);
+            let act = if i == 0 { Act::ToggleDeviceTray } else { Act::SetSecondaryTrayDevice };
+            button(
+                p, ui, R::new(ctl.x + 82.0 * i as f32, ctl.cy() - 15.0, 76.0, 30.0),
+                slot.label(d.cfg.tray_icon_style), active, if active { Act::None } else { act },
+            );
+        }
+        row_rule(p, card, area);
+        y += layout::ROW_H;
+    } else if show_tray_device {
         let area = row_area(card, y);
         let ctl = row_label(
             p,
@@ -837,7 +856,7 @@ fn drop_button(p: &mut Painter, ui: &mut Ui, r: R, drop: Drop, d: &Data) {
         .map(|(label, _)| p.measure(label, 12.5, true).0 + 32.0)
         .fold(r.w, f32::max)
         .min(if drop == Drop::TaskbarMonitor { 280.0 } else { 240.0 });
-    let width = if drop == Drop::TrayDevice {
+    let width = if drop.tray_slot().is_some() {
         r.w
     } else {
         widest
@@ -849,7 +868,7 @@ fn drop_button(p: &mut Painter, ui: &mut Ui, r: R, drop: Drop, d: &Data) {
     // 记下这个下拉框的位置，弹层要贴着它开
     if open {
         let menu_w = widest.max(160.0);
-        let menu_x = if matches!(drop, Drop::TrayDevice | Drop::TaskbarMonitor) {
+        let menu_x = if drop.tray_slot().is_some() || drop == Drop::TaskbarMonitor {
             r.right() - menu_w
         } else {
             r.x
@@ -906,7 +925,7 @@ fn draw_drop(p: &mut Painter, ui: &mut Ui, d: &Data, drop: Drop, view_h: f32) {
         return;
     };
     let opts = options(drop, d);
-    if drop == Drop::TrayDevice {
+    if drop.tray_slot().is_some() {
         ui.tray_device_keys = d.readings.iter().map(|r| r.key.clone()).collect();
     } else if drop == Drop::TaskbarMonitor {
         ui.taskbar_monitor_options = super::dropdown::taskbar_monitor_entries(d)

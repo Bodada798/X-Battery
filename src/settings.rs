@@ -72,19 +72,61 @@ impl TaskbarMonitor {
     }
 }
 
-/// 系统托盘图标显示样式：实时电量数字或 X-Battery 软件本体图标。
+/// 两种双设备样式共享同一对固定位置。第一台也用于单设备数字样式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraySlot {
+    Primary,
+    Secondary,
+}
+
+impl TraySlot {
+    pub const BOTH: [Self; 2] = [Self::Primary, Self::Secondary];
+
+    pub fn label(self, style: TrayIconStyle) -> &'static str {
+        match (style, self) {
+            (TrayIconStyle::ConcentricRings, Self::Primary) => crate::tr!("外环"),
+            (TrayIconStyle::ConcentricRings, Self::Secondary) => crate::tr!("内环"),
+            (TrayIconStyle::StackedBatteries, Self::Primary) => crate::tr!("上层"),
+            (TrayIconStyle::StackedBatteries, Self::Secondary) => crate::tr!("下层"),
+            _ => crate::tr!("托盘显示"),
+        }
+    }
+}
+
+/// 系统托盘始终只占用一个图标。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TrayIconStyle {
     BatteryNumber,
     #[default]
     AppIcon,
+    StackedBatteries,
+    ConcentricRings,
 }
 
 impl TrayIconStyle {
+    pub const ALL: [Self; 4] = [
+        Self::AppIcon, Self::BatteryNumber, Self::StackedBatteries, Self::ConcentricRings,
+    ];
+
+    pub fn is_dual(self) -> bool {
+        matches!(self, Self::StackedBatteries | Self::ConcentricRings)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AppIcon => crate::tr!("软件图标"),
+            Self::BatteryNumber => crate::tr!("电量数字"),
+            Self::StackedBatteries => crate::tr!("双层电池"),
+            Self::ConcentricRings => crate::tr!("同心圆环"),
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::BatteryNumber => "battery",
             Self::AppIcon => "app",
+            Self::StackedBatteries => "stacked",
+            Self::ConcentricRings => "rings",
         }
     }
 
@@ -92,6 +134,8 @@ impl TrayIconStyle {
         match value.trim().to_ascii_lowercase().as_str() {
             "battery" | "number" => Some(Self::BatteryNumber),
             "app" | "logo" => Some(Self::AppIcon),
+            "stacked" => Some(Self::StackedBatteries),
+            "rings" => Some(Self::ConcentricRings),
             _ => None,
         }
     }
@@ -111,6 +155,8 @@ pub struct Settings {
     pub device_low_threshold: std::collections::BTreeMap<String, u8>,
     pub tray_device: Option<String>,
     pub tray_device_name: String,
+    pub tray_secondary_device: Option<String>,
+    pub tray_secondary_device_name: String,
     /// 快照缓存有效期（秒）。0 表示每次都重读设备。
     pub cache_ttl_sec: u64,
     /// 界面后台主动刷新的间隔（秒）。
@@ -171,6 +217,8 @@ impl Default for Settings {
             device_low_threshold: Default::default(),
             tray_device: None,
             tray_device_name: String::new(),
+            tray_secondary_device: None,
+            tray_secondary_device_name: String::new(),
             cache_ttl_sec: crate::snapshot::DEFAULT_TTL_SEC,
             // 全量 19 帧约 591ms，只读 3 帧约 150ms；60 秒一次的额外耗电是
             // 0.07 %/天量级，可忽略。取 15 秒唯一的代价是鼠标休眠时更频繁地
@@ -227,6 +275,12 @@ impl Settings {
                     }
                 }
                 "tray_device_name" => s.tray_device_name = v.to_string(),
+                "tray_secondary_device" => {
+                    if v.len() == 16 && v.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        s.tray_secondary_device = Some(v.to_ascii_lowercase());
+                    }
+                }
+                "tray_secondary_device_name" => s.tray_secondary_device_name = v.to_string(),
                 "device_order" => {
                     let mut seen = std::collections::BTreeSet::new();
                     s.device_order = v
@@ -276,7 +330,7 @@ impl Settings {
                 "tray_icon_style" => match TrayIconStyle::parse(v) {
                     Some(style) => { s.tray_icon_style = style; saw_tray_style = true; },
                     None => warnings.push(format!(
-                        "tray_icon_style={v} 只认 battery/app，已忽略"
+                        "tray_icon_style={v} 只认 battery/app/stacked/rings，已忽略"
                     )),
                 },
                 "taskbar_widget_enabled" => match parse_bool(v) {
@@ -456,6 +510,7 @@ impl Settings {
         } else if legacy_tray_enabled == Some(true) && !saw_tray_style {
             s.tray_icon_style = TrayIconStyle::BatteryNumber;
         }
+        s.deduplicate_tray_devices();
         (s, warnings)
     }
 
@@ -473,7 +528,7 @@ impl Settings {
         s.push_str("# 程序应显示「休眠中」而不是报错 —— 动一下鼠标就能唤醒。\n");
         s.push_str(&format!("refresh_interval_sec={}\n\n", self.refresh_interval_sec));
         s.push_str("# 托盘始终保留；此项用于兼容旧版本。\ntray_enabled=true\n");
-        s.push_str("# 系统托盘图标样式：battery=设备电量数字，app=软件本体图标。\n");
+        s.push_str("# 系统托盘图标样式：app=软件图标，battery=电量数字，stacked=双层电池，rings=同心圆环。\n");
         s.push_str(&format!(
             "tray_icon_style={}\n\n",
             self.tray_icon_style.as_str()
@@ -559,6 +614,13 @@ impl Settings {
                 self.tray_device_name.replace(['\r', '\n'], " ")
             ));
         }
+        if let Some(key) = &self.tray_secondary_device {
+            s.push_str(&format!("tray_secondary_device={key}\n"));
+            s.push_str(&format!(
+                "tray_secondary_device_name={}\n",
+                self.tray_secondary_device_name.replace(['\r', '\n'], " ")
+            ));
+        }
         for (key, pref) in &self.device_tray {
             s.push_str(&format!("device_tray.{key}={}\n", pref.text()));
         }
@@ -615,23 +677,78 @@ impl Settings {
             .collect();
     }
 
-    pub fn tray_name(&self) -> &str {
-        self.tray_device
-            .as_ref()
+    pub fn tray_key(&self, slot: TraySlot) -> Option<&str> {
+        match slot {
+            TraySlot::Primary => self.tray_device.as_deref(),
+            TraySlot::Secondary => self.tray_secondary_device.as_deref(),
+        }
+    }
+
+    pub fn tray_name(&self, slot: TraySlot) -> &str {
+        self.tray_key(slot)
             .and_then(|key| self.device_names.get(key))
             .map(String::as_str)
-            .unwrap_or(&self.tray_device_name)
+            .unwrap_or(match slot {
+                TraySlot::Primary => &self.tray_device_name,
+                TraySlot::Secondary => &self.tray_secondary_device_name,
+            })
     }
 
-    /// 系统托盘当前是否正在以「电量数字」样式展示单台设备。
-    /// 样式切换为软件本体图标时，不再展示具体设备。
     pub fn shows_tray_battery_device(&self) -> bool {
-        self.tray_icon_style == TrayIconStyle::BatteryNumber
+        self.tray_icon_style != TrayIconStyle::AppIcon
     }
 
-    /// 指定设备当前是否正作为系统托盘电量数字图标展示。
+    pub fn tray_slot(&self, key: &str) -> Option<TraySlot> {
+        if self.shows_tray_battery_device() && self.tray_device.as_deref() == Some(key) {
+            Some(TraySlot::Primary)
+        } else if self.tray_icon_style.is_dual() && self.tray_secondary_device.as_deref() == Some(key) {
+            Some(TraySlot::Secondary)
+        } else {
+            None
+        }
+    }
+
     pub fn is_device_shown_in_tray(&self, key: &str) -> bool {
-        self.shows_tray_battery_device() && self.tray_device.as_deref() == Some(key)
+        self.tray_slot(key).is_some()
+    }
+
+    fn deduplicate_tray_devices(&mut self) {
+        if self.tray_secondary_device == self.tray_device || self.tray_secondary_device.is_none() {
+            self.tray_secondary_device = None;
+            self.tray_secondary_device_name.clear();
+        }
+    }
+
+    pub fn migrate_tray_key(&mut self, old: &str, new: &str) -> bool {
+        let mut changed = false;
+        for key in [&mut self.tray_device, &mut self.tray_secondary_device] {
+            if key.as_deref() == Some(old) {
+                *key = Some(new.to_owned());
+                changed = true;
+            }
+        }
+        if changed {
+            self.deduplicate_tray_devices();
+        }
+        changed
+    }
+
+    /// 选到另一个位置的设备时交换两台，保证不会重复显示同一设备。
+    pub fn bind_tray_device(&mut self, slot: TraySlot, reading: &crate::device::DeviceReading) {
+        let other = match slot {
+            TraySlot::Primary => TraySlot::Secondary,
+            TraySlot::Secondary => TraySlot::Primary,
+        };
+        if self.tray_key(other) == Some(&reading.key) {
+            std::mem::swap(&mut self.tray_device, &mut self.tray_secondary_device);
+            std::mem::swap(&mut self.tray_device_name, &mut self.tray_secondary_device_name);
+        }
+        let (key, name) = match slot {
+            TraySlot::Primary => (&mut self.tray_device, &mut self.tray_device_name),
+            TraySlot::Secondary => (&mut self.tray_secondary_device, &mut self.tray_secondary_device_name),
+        };
+        *key = Some(reading.key.clone());
+        name.clone_from(&reading.name);
     }
 
     pub fn set_device_name(&mut self, key: &str, name: &str) -> Result<(), &'static str> {
@@ -702,24 +819,44 @@ impl Settings {
 
     /// 首次选定后固定身份；设备断开或顺序变化时不自动换成另一台。
     pub fn ensure_tray_device(&mut self, readings: &[crate::device::DeviceReading]) -> bool {
-        let chosen = if let Some(key) = &self.tray_device {
-            readings.iter().find(|r| &r.key == key)
-        } else {
-            readings.iter().min_by_key(|r| {
-                (
-                    !self.tray_for(&r.key).enabled,
-                    self.device_kind(r).order(),
-                    r.key.clone(),
-                )
-            })
-        };
-        let Some(chosen) = chosen else { return false };
-        if self.tray_device.as_ref() == Some(&chosen.key) && self.tray_device_name == chosen.name {
-            return false;
+        let dual = self.tray_icon_style.is_dual();
+        let mut changed = false;
+        // 唯一设备可被手动移到下层 / 内环，切回数字时仍应能看到它。
+        if self.tray_icon_style == TrayIconStyle::BatteryNumber && self.tray_device.is_none()
+            && self.tray_secondary_device.is_some()
+        {
+            self.tray_device = self.tray_secondary_device.take();
+            self.tray_device_name = std::mem::take(&mut self.tray_secondary_device_name);
+            changed = true;
         }
-        self.tray_device = Some(chosen.key.clone());
-        self.tray_device_name = chosen.name.clone();
-        true
+        for slot in TraySlot::BOTH {
+            if slot == TraySlot::Secondary && !dual {
+                break;
+            }
+            let chosen = if let Some(key) = self.tray_key(slot) {
+                readings.iter().find(|r| r.key == key)
+            } else {
+                readings.iter()
+                    .filter(|r| self.tray_device.as_ref() != Some(&r.key)
+                        && self.tray_secondary_device.as_ref() != Some(&r.key))
+                    .filter(|r| !dual || r.display_percent().is_some() || r.coarse_level().is_some())
+                    .min_by_key(|r| (
+                        !self.tray_for(&r.key).enabled,
+                        self.device_kind(r).order(),
+                        &r.key,
+                    ))
+            };
+            let Some(chosen) = chosen else { continue };
+            let saved_name = match slot {
+                TraySlot::Primary => &self.tray_device_name,
+                TraySlot::Secondary => &self.tray_secondary_device_name,
+            };
+            if self.tray_key(slot) != Some(&chosen.key) || *saved_name != chosen.name {
+                self.bind_tray_device(slot, chosen);
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// 写出默认配置文件。GUI 首次启动 / `cache` 子命令会用到。
@@ -1002,6 +1139,76 @@ mod preset_tests {
         let (reloaded_done, warnings) = Settings::parse_collect(&done.to_text());
         assert!(warnings.is_empty());
         assert!(reloaded_done.onboarding_completed);
+    }
+
+    #[test]
+    fn dual_slots_survive_reload_sleep_reordering_and_style_changes() {
+        let devices = crate::mock::parse("headset|Headset|12|0\nkeyboard|Keyboard|100|0\nmouse|Mouse|76|0");
+        let mut cfg = Settings { tray_icon_style: TrayIconStyle::StackedBatteries, ..Default::default() };
+        assert!(cfg.ensure_tray_device(&devices));
+        assert_eq!(cfg.tray_name(TraySlot::Primary), "Mouse");
+        assert_eq!(cfg.tray_name(TraySlot::Secondary), "Keyboard");
+        assert!(!cfg.ensure_tray_device(&devices[..1]));
+        let mut reversed = devices.clone();
+        reversed.reverse();
+        assert!(!cfg.ensure_tray_device(&reversed));
+        cfg.set_device_name(&devices[1].key, "Work keyboard").unwrap();
+        for style in [TrayIconStyle::StackedBatteries, TrayIconStyle::ConcentricRings] {
+            cfg.tray_icon_style = style;
+            let (loaded, warnings) = Settings::parse_collect(&cfg.to_text());
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(loaded.tray_icon_style, style);
+            assert_eq!(loaded.tray_slot(&devices[2].key), Some(TraySlot::Primary));
+            assert_eq!(loaded.tray_slot(&devices[1].key), Some(TraySlot::Secondary));
+            assert_eq!(loaded.tray_name(TraySlot::Secondary), "Work keyboard");
+            assert_eq!(loaded.tray_slot(&devices[0].key), None);
+        }
+        cfg.bind_tray_device(TraySlot::Primary, &devices[1]);
+        assert_eq!(cfg.tray_name(TraySlot::Primary), "Work keyboard");
+        assert_eq!(cfg.tray_name(TraySlot::Secondary), "Mouse");
+        cfg.tray_icon_style = TrayIconStyle::BatteryNumber;
+        assert!(!cfg.is_device_shown_in_tray(&devices[2].key));
+        assert!(cfg.is_device_shown_in_tray(&devices[1].key));
+        cfg.tray_icon_style = TrayIconStyle::ConcentricRings;
+        assert!(cfg.is_device_shown_in_tray(&devices[2].key));
+    }
+
+    #[test]
+    fn digits_can_use_the_only_device_after_it_was_moved_to_the_inner_ring() {
+        let devices = crate::mock::parse("keyboard|Keyboard|55|0");
+        let mut cfg = Settings { tray_icon_style: TrayIconStyle::ConcentricRings, ..Default::default() };
+        cfg.ensure_tray_device(&devices);
+        cfg.bind_tray_device(TraySlot::Secondary, &devices[0]);
+        assert!(!cfg.ensure_tray_device(&devices));
+        assert_eq!(cfg.tray_slot(&devices[0].key), Some(TraySlot::Secondary));
+        cfg.tray_icon_style = TrayIconStyle::BatteryNumber;
+        assert!(cfg.ensure_tray_device(&devices));
+        assert_eq!(cfg.tray_slot(&devices[0].key), Some(TraySlot::Primary));
+        assert_eq!(cfg.tray_name(TraySlot::Primary), "Keyboard");
+        assert!(cfg.tray_secondary_device.is_none());
+    }
+
+    #[test]
+    fn dual_selection_ignores_unknown_batteries_and_deduplicates_after_id_migration() {
+        let mut devices = crate::mock::parse("mouse|Mouse|0|0\nkeyboard|Keyboard|55|0");
+        devices[1].battery = None;
+        let mut cfg = Settings { tray_icon_style: TrayIconStyle::ConcentricRings, ..Default::default() };
+        assert!(cfg.ensure_tray_device(&devices));
+        assert_eq!(cfg.tray_device.as_ref(), Some(&devices[0].key));
+        assert!(cfg.tray_secondary_device.is_none());
+        cfg.bind_tray_device(TraySlot::Secondary, &devices[1]);
+        let new_key = "1234567890abcdef";
+        assert!(cfg.migrate_tray_key(&devices[1].key, new_key));
+        assert_eq!(cfg.tray_key(TraySlot::Secondary), Some(new_key));
+        assert!(cfg.migrate_tray_key(new_key, &devices[0].key));
+        assert!(cfg.tray_secondary_device.is_none());
+        assert!(cfg.tray_secondary_device_name.is_empty());
+        let text = format!("{}tray_secondary_device={}\ntray_secondary_device_name=Duplicate\n",
+            cfg.to_text(), devices[0].key.to_uppercase());
+        let loaded = Settings::parse_collect(&text).0;
+        assert_eq!(loaded.tray_device, cfg.tray_device);
+        assert!(loaded.tray_secondary_device.is_none());
+        assert_eq!(loaded.tray_name(TraySlot::Secondary), "");
     }
 
     #[test]

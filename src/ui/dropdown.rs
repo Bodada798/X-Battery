@@ -43,7 +43,7 @@ fn slot_of(drop: Drop) -> usize {
         Drop::Palette(_) => 9,
         Drop::CloseMode => 10,
         Drop::TrayKind => 11,
-        Drop::TrayDevice => 12,
+        Drop::TrayDevice | Drop::TraySecondary => 12,
         Drop::Language => 13,
         Drop::DeviceLowThreshold => 14,
         Drop::TaskbarMonitor => 15,
@@ -82,7 +82,7 @@ fn build_options(drop: Drop) -> Vec<(String, usize)> {
             .enumerate()
             .map(|(i, k)| (k.label().to_string(), i))
             .collect(),
-        Drop::TrayDevice | Drop::TaskbarMonitor => Vec::new(),
+        Drop::TrayDevice | Drop::TraySecondary | Drop::TaskbarMonitor => Vec::new(),
         Drop::DeviceLowThreshold => std::iter::once((
             crate::ui::feedback::text("跟随全局", "Global").to_string(),
             0usize,
@@ -233,19 +233,14 @@ pub fn drop_current(drop: Drop, d: &Data) -> String {
                 }
             }
         },
-        Drop::TrayDevice => d
-            .cfg
-            .tray_device
-            .as_ref()
-            .and_then(|key| d.readings.iter().find(|r| &r.key == key))
-            .map(|r| d.cfg.device_name(r).to_string())
-            .unwrap_or_else(|| {
-                if d.cfg.tray_name().is_empty() {
-                    crate::tr!("等待设备连接").to_string()
-                } else {
-                    d.cfg.tray_name().to_string()
-                }
-            }),
+        Drop::TrayDevice | Drop::TraySecondary => {
+            let slot = drop.tray_slot().unwrap();
+            let name = d.cfg.tray_key(slot)
+                .and_then(|key| d.readings.iter().find(|r| r.key == key))
+                .map(|r| d.cfg.device_name(r))
+                .unwrap_or_else(|| d.cfg.tray_name(slot));
+            if name.is_empty() { crate::tr!("等待设备连接").to_owned() } else { name.to_owned() }
+        }
         Drop::Sleep => st
             .map(|s| crate::proto::sleep_mode_name(s.sleep_mode))
             .unwrap_or_else(|| "—".to_string()),
@@ -318,10 +313,10 @@ pub fn drop_selected(drop: Drop, d: &Data) -> usize {
                     .unwrap_or(2 + d.taskbar_monitors.len())
             }
         },
-        Drop::TrayDevice => d
+        Drop::TrayDevice | Drop::TraySecondary => d
             .readings
             .iter()
-            .position(|r| Some(&r.key) == d.cfg.tray_device.as_ref())
+            .position(|r| Some(r.key.as_str()) == d.cfg.tray_key(drop.tray_slot().unwrap()))
             .unwrap_or(usize::MAX),
         Drop::Sleep => st.map(|s| s.sleep_mode as usize).unwrap_or(0),
         Drop::Poll => st.map(|s| s.poll_code as usize).unwrap_or(0),
@@ -426,7 +421,7 @@ pub fn options(drop: Drop, d: &Data) -> std::borrow::Cow<'static, [(String, usiz
                 .collect(),
         );
     }
-    if drop == Drop::TrayDevice {
+    if drop.tray_slot().is_some() {
         return std::borrow::Cow::Owned(
             d.readings
                 .iter()

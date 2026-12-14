@@ -173,8 +173,12 @@ impl TrayCtl {
             let reading = readings.iter().find(|r| r.key == key);
             let pref = cfg.tray_for(&key);
             let content = crate::tray_prefs::TrayContent::Number;
-            let tip = reading
-                .map(|r| {
+            let dual = cfg.tray_icon_style.is_dual()
+                .then(|| crate::tray_icon::DualIcon::from_readings(cfg, readings));
+            let tip = if let Some(icon) = &dual {
+                icon.tooltip(cfg, readings)
+            } else {
+                reading.map(|r| {
                     format!(
                         "{} · {}{}",
                         cfg.device_name(r),
@@ -198,13 +202,14 @@ impl TrayCtl {
                 })
                 .unwrap_or_else(|| {
                     if cfg.tray_device.is_some() && !readings.is_empty() {
-                        format!("{} · {}", cfg.tray_name(), crate::tr!("未连接"))
+                        format!("{} · {}", cfg.tray_name(crate::settings::TraySlot::Primary), crate::tr!("未连接"))
                     } else {
                         crate::tr!("X-Battery · 打开设备页面").to_string()
                     }
-                });
+                })
+            };
             let signature = format!(
-                "{:?}:{pref:?}:{content:?}:{:?}:{}:{}:{tip}",
+                "{:?}:{pref:?}:{content:?}:{:?}:{dual:?}:{}:{}:{tip}",
                 reading,
                 cfg.tray_icon_style,
                 crate::tray_icon::icon_size(),
@@ -224,7 +229,9 @@ impl TrayCtl {
                     Some(h)
                 }
             };
-            let icon = if let Some(r) = number_reading(reading, cfg) {
+            let icon = if let Some(icon) = dual {
+                icon.render(cfg.tray_icon_style).or_else(app_icon)
+            } else if let Some(r) = number_reading(reading, cfg) {
                 crate::tray_icon::render_device(
                     r.display_percent(),
                     r.is_charging(),
@@ -342,6 +349,47 @@ mod tests {
         cfg.tray_icon_style = crate::settings::TrayIconStyle::AppIcon;
         tray.sync_with(&[], &cfg, |_, _, _| panic!("lost icon requires add"), |_, _, slot| Some(id(slot)));
         assert!(tray.available());
+    }
+
+    #[test]
+    fn dual_styles_update_the_same_icon_for_both_slots_and_extra_devices() {
+        use crate::settings::TrayIconStyle;
+        let tray = TrayCtl::new(std::ptr::null_mut());
+        let mut devices = crate::mock::parse("mouse|Mouse|76|0\nkeyboard|Keyboard|100|0\nheadset|Headset|50|0");
+        let mut cfg = Settings { tray_icon_style: TrayIconStyle::StackedBatteries, ..Default::default() };
+        cfg.ensure_tray_device(&devices);
+        let adds = Cell::new(0);
+        let updates = Cell::new(0);
+        let sync = |cfg: &Settings, devices: &[DeviceReading]| {
+            tray.sync_with(devices, cfg, |id, icon, _| {
+                assert_eq!(id.uid, 700);
+                assert!(!icon.is_null());
+                updates.set(updates.get() + 1);
+                true
+            }, |icon, tip, slot| {
+                assert!(!icon.is_null());
+                assert!(tip.contains("76%") && tip.contains("100%"));
+                adds.set(adds.get() + 1);
+                Some(win32::TrayId { guid: win32::tray_guid_at(slot), uid: 700, uses_guid: false })
+            });
+            assert_eq!(tray.entries.borrow().len(), 1);
+        };
+        sync(&cfg, &devices);
+        sync(&cfg, &devices);
+        assert_eq!(updates.get(), 0);
+        devices[1].battery.as_mut().unwrap().percent = Some(65);
+        sync(&cfg, &devices);
+        cfg.tray_icon_style = TrayIconStyle::ConcentricRings;
+        sync(&cfg, &devices);
+        devices[2].battery.as_mut().unwrap().percent = Some(12);
+        sync(&cfg, &devices);
+        assert!(tray.entries.borrow()[0].tip.lines().next().unwrap().contains("Headset"));
+        cfg.set_device_low_threshold(&devices[2].key, Some(5));
+        sync(&cfg, &devices);
+        devices[0].connected = false;
+        sync(&cfg, &devices);
+        assert_eq!(updates.get(), 5);
+        assert_eq!(adds.get(), 1);
     }
 
     #[test]

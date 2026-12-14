@@ -795,7 +795,8 @@ fn merge_additional_update(shared: &mut Shared, backend: crate::backends::Backen
             if poll.legacy_key_migrations.get(&old) != Some(&snapshot.target.key) { continue; }
             if old!=snapshot.target.key && (shared.cfg.device_names.contains_key(&old)
                 || shared.cfg.device_tray.contains_key(&old) || shared.cfg.dpi_presets.contains_key(&old)
-                || shared.cfg.device_order.contains(&old) || shared.cfg.tray_device.as_ref()==Some(&old)) {
+                || shared.cfg.device_order.contains(&old) || shared.cfg.tray_device.as_ref()==Some(&old)
+                || shared.cfg.tray_secondary_device.as_ref() == Some(&old)) {
                 if shared.promote_device_key(&old,&snapshot.target.key) {shared.device_keys_dirty=true;}
                 shared.cfg.device_names.remove(&old);
                 shared.cfg.device_tray.remove(&old);
@@ -1345,11 +1346,7 @@ impl Shared {
                 *selected = Some(new.to_string());
             }
         }
-        let tray_changed = self.cfg.tray_device.as_deref() == Some(old);
-        if tray_changed {
-            self.cfg.tray_device = Some(new.to_string());
-        }
-        let mut changed = tray_changed;
+        let mut changed = self.cfg.migrate_tray_key(old, new);
         if self.cfg.taskbar_hidden.remove(&old.to_ascii_lowercase()) {
             self.cfg.taskbar_hidden.insert(new.to_ascii_lowercase());
             changed = true;
@@ -3338,6 +3335,20 @@ pub fn run(
                     name_dialog.finish(result.as_ref().err().map(String::as_str));
                     canvas.repaint_now();
                 }
+                let env = UiEnv {
+                    audio: &audio,
+                    canvas: &canvas,
+                    shared: &shared_e,
+                    signal: &signal_e,
+                    window: &window,
+                    tray: &tray,
+                    taskbar: &taskbar_updates,
+                    name_dialog: &name_dialog,
+                    feedback_dialog: &feedback_dialog,
+                    store: &store_e,
+                    save_settings: &settings::save,
+                    notifications_supported: crate::notifications::supported,
+                };
                 for action in popup_events.take_actions() {
                     use crate::ui::tray_popup::Action;
                     match action {
@@ -3382,6 +3393,11 @@ pub fn run(
                             if let Some(basic) = basic.filter(|basic| basic.connected && basic.dpi.stage_writable
                                 && basic.dpi.stage_context() == Some(context) && basic.dpi.stages.contains(&stage)) {
                                 submit(&shared_e, &signal_e, Cmd::BasicDpiStage { target: basic.target, stage, context });
+                            }
+                        }
+                        Action::PinTrayDevice(key, slot) => {
+                            if env.cfg().tray_icon_style.is_dual() {
+                                env.pin_tray_device(&key, slot);
                             }
                         }
                         Action::ReorderDevices(displayed, from, to) => {
@@ -3432,20 +3448,6 @@ pub fn run(
                 // ① canvas 攒下的交互动作
                 let acts = canvas.take_acts();
                 if !acts.is_empty() {
-                    let env = UiEnv {
-                        audio: &audio,
-                        canvas: &canvas,
-                        shared: &shared_e,
-                        signal: &signal_e,
-                        window: &window,
-                        tray: &tray,
-                        taskbar: &taskbar_updates,
-                        name_dialog: &name_dialog,
-                        feedback_dialog: &feedback_dialog,
-                        store: &store_e,
-                        save_settings: &settings::save,
-                        notifications_supported: crate::notifications::supported,
-                    };
                     for a in acts {
                         handle_act(a, &env);
                     }

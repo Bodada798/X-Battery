@@ -31,6 +31,7 @@ const DRAG_REFLOW_MS: f32 = 150.0;
 const DPI_PANEL_HEIGHT: f32 = 84.0;
 const AUDIO_PANEL_HEIGHT: f32 = 152.0;
 const DETAILS_PANEL_HEIGHT: f32 = 48.0;
+const TRAY_POSITION_HEIGHT: f32 = 40.0;
 const ACCORDION_COLLAPSE_MS: f32 = 190.0;
 const ACCORDION_EXPAND_MS: f32 = 210.0;
 
@@ -41,6 +42,7 @@ pub enum Action {
     Main,
     Quit,
     OpenDevice(String),
+    PinTrayDevice(String, crate::settings::TraySlot),
     ReorderDevices(Vec<String>, usize, usize),
     TogglePanel(String),
     SetDpiStage(String, u8),
@@ -172,7 +174,11 @@ impl PanelKind {
         }
     }
 
-    fn full_height(self) -> f32 {
+    fn full_height(self, cfg: &Settings) -> f32 {
+        self.controls_height() + if cfg.tray_icon_style.is_dual() { TRAY_POSITION_HEIGHT } else { 0.0 }
+    }
+
+    fn controls_height(self) -> f32 {
         match self {
             Self::Dpi => DPI_PANEL_HEIGHT,
             Self::Audio => AUDIO_PANEL_HEIGHT,
@@ -728,7 +734,8 @@ impl Popup {
         generation: u64,
     ) {
         let mut state = self.state.borrow_mut();
-        let mut layout_changed = state.readings.len() != readings.len();
+        let mut layout_changed = state.readings.len() != readings.len()
+            || state.cfg.tray_icon_style.is_dual() != cfg.tray_icon_style.is_dual();
         let anchor = state.anchor;
         let order_changed = state
             .readings
@@ -970,7 +977,7 @@ impl State {
     fn panel_height(&self, key: &str) -> f32 {
         let full = self
             .panel_kind(key)
-            .map(PanelKind::full_height)
+            .map(|kind| kind.full_height(&self.cfg))
             .unwrap_or(0.0);
         full * self
             .panel_progress
@@ -1774,6 +1781,37 @@ fn draw_audio(p: &mut Painter, ctx: AudioPanelCtx<'_>) {
     push_visible_hit(hits, visible, settings, Action::OpenSoundSettings);
 }
 
+/// 双设备样式下可在展开的设备行直接固定位置，不影响原有快捷控制。
+fn draw_tray_positions(
+    p: &mut Painter,
+    row: R,
+    visible: R,
+    key: &str,
+    cfg: &Settings,
+    hits: &mut Vec<(R, Action)>,
+    hover: Option<usize>,
+) {
+    let t = *p.t;
+    p.hline(row.x + 18.0, row.right() - 18.0, row.y, t.border);
+    p.text(
+        crate::tr!("托盘常驻位置"),
+        R::new(row.x + 18.0, row.y, row.w - 184.0, row.h),
+        11.5, false, t.text2, Align::Left,
+    );
+    for (index, slot) in crate::settings::TraySlot::BOTH.into_iter().enumerate() {
+        let rect = R::new(row.right() - 158.0 + index as f32 * 72.0, row.cy() - 13.0, 68.0, 26.0);
+        let active = cfg.tray_slot(key) == Some(slot);
+        let over = hover == Some(hits.len()) && !active;
+        let bg = if active { t.accent_soft } else if over { t.card_hover } else { t.card };
+        p.card(rect, 7.0, bg, if active || over { t.accent } else { t.border });
+        p.text(slot.label(cfg.tray_icon_style), rect, 11.0, active,
+            if active || over { t.accent } else { t.text }, Align::Center);
+        if !active {
+            push_visible_hit(hits, visible, rect, Action::PinTrayDevice(key.to_owned(), slot));
+        }
+    }
+}
+
 fn draw_details_drawer(
     p: &mut Painter,
     panel: R,
@@ -1880,9 +1918,16 @@ fn device_row_meta_text(
             kind.label()
         }
     );
-    if cfg.is_device_shown_in_tray(&reading.key) {
+    if let Some(slot) = cfg.tray_slot(&reading.key) {
         meta.push_str(" · ");
-        meta.push_str(crate::tr!("托盘显示"));
+        meta.push_str(if cfg.tray_icon_style.is_dual() {
+            slot.label(cfg.tray_icon_style)
+        } else {
+            crate::tr!("托盘显示")
+        });
+    } else if cfg.tray_icon_style.is_dual() && reading.is_low_below(low_threshold) {
+        meta.push_str(" · ");
+        meta.push_str(crate::tr!("红点提醒"));
     }
     meta
 }
@@ -1931,6 +1976,14 @@ mod device_status_tests {
         cfg.tray_icon_style = TrayIconStyle::BatteryNumber;
         let restored = device_row_meta_text(&reading, &cfg, TrayKind::Mouse, 20);
         assert!(restored.contains(crate::tr!("托盘显示")));
+        for style in [TrayIconStyle::StackedBatteries, TrayIconStyle::ConcentricRings] {
+            cfg.tray_icon_style = style;
+            for slot in crate::settings::TraySlot::BOTH {
+                cfg.bind_tray_device(slot, &reading);
+                let label = device_row_meta_text(&reading, &cfg, TrayKind::Mouse, 20);
+                assert!(label.contains(slot.label(style)));
+            }
+        }
     }
 
     #[test]
@@ -2169,7 +2222,7 @@ fn draw_device_row(
         );
     }
     let open_fraction = panel_kind
-        .map(|kind| progress / kind.full_height())
+        .map(|kind| progress / kind.full_height(cfg))
         .unwrap_or(0.0);
     if panel_kind.is_some() {
         panel_icons::draw(
@@ -2189,7 +2242,7 @@ fn draw_device_row(
             visible.x,
             visible.y,
             visible.w,
-            panel_kind.map(PanelKind::full_height).unwrap_or(progress),
+            panel_kind.map(PanelKind::controls_height).unwrap_or(progress),
         );
         p.with_clip(visible, |p| {
             p.rect(visible, t.bg);
@@ -2216,7 +2269,51 @@ fn draw_device_row(
                 }
                 None => {}
             }
+            if cfg.tray_icon_style.is_dual() {
+                let positions = R::new(panel.x, panel.bottom(), panel.w, TRAY_POSITION_HEIGHT);
+                draw_tray_positions(p, positions, visible, &d.key, cfg, hits, hover);
+            }
         });
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn expanded_devices_offer_only_the_other_or_both_tray_positions() {
+    use crate::settings::{TrayIconStyle, TraySlot};
+    assert!(gfx::start());
+    let mut fonts = Fonts::from_candidates(&["Segoe UI", "Arial"]).unwrap();
+    let mut canvas = Canvas::new();
+    let readings = crate::mock::parse("mouse|Mouse|76|0\nkeyboard|Keyboard|100|0\nheadset|Headset|12|0\ngamepad|Pad|58|0");
+    for style in TrayIconStyle::ALL {
+        let mut cfg = Settings { tray_icon_style: style, ..Default::default() };
+        cfg.ensure_tray_device(&readings);
+        for reading in &readings {
+            let kind = PanelKind::for_device_kind(cfg.device_kind(reading));
+            let h = HEADER + ROW * readings.len() as f32 + kind.full_height(&cfg) + FOOTER;
+            assert_ne!(canvas.ensure(0, WIDTH as i32, h as i32), 0);
+            let mut hits = Vec::new();
+            canvas.paint(&mut fonts, &theme::LIGHT, 1.0, 0.0, WIDTH, h, |p| {
+                draw(p, PopupDrawCtx {
+                    w: WIDTH, h, readings: &readings, cfg: &cfg, offset: 0,
+                    hits: &mut hits, hover: None, dragging: None, refreshing: None, updated: false,
+                    expanded: Some(&reading.key),
+                    panel_progress: &BTreeMap::from([(reading.key.clone(), 1.0)]),
+                    dpi: &BTreeMap::new(), estimates: &BTreeMap::new(),
+                    audio: &Default::default(), audio_slot: AudioSlot::Speaker, audio_error: "",
+                    audio_slider: &mut R::new(0.0, 0.0, 0.0, 0.0), visible_count: readings.len(),
+                });
+            });
+            for slot in TraySlot::BOTH {
+                let action = Action::PinTrayDevice(reading.key.clone(), slot);
+                let button = hits.iter().find(|(_, a)| *a == action);
+                assert_eq!(button.is_some(), style.is_dual() && cfg.tray_slot(&reading.key) != Some(slot));
+                if let Some((r, _)) = button {
+                    assert!(r.bottom() < h - FOOTER);
+                    assert_eq!(hits.iter().filter(|(hit, _)| hit.contains(r.cx(), r.cy())).count(), 1);
+                }
+            }
+        }
     }
 }
 
@@ -2354,7 +2451,7 @@ fn draw(p: &mut Painter, ctx: PopupDrawCtx<'_>) {
                     .and_then(|kind| {
                         panel_progress
                             .get(&d.key)
-                            .map(|progress| (kind.full_height(), *progress))
+                            .map(|progress| (kind.full_height(cfg), *progress))
                     })
                     .map(|(height, progress)| height * progress.clamp(0.0, 1.0))
                     .unwrap_or(0.0)
