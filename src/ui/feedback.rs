@@ -1016,7 +1016,7 @@ impl Controls {
                         .map(|t| {
                             if t.issue.state == "closed" {
                                 text("已关闭", "Closed")
-                            } else if t.comments.is_empty() {
+                            } else if !t.comments.iter().any(|c| c.is_maintainer) {
                                 text("等待处理", "Pending")
                             } else {
                                 text("已回复", "Replied")
@@ -1070,19 +1070,39 @@ impl Controls {
                         }
                         for comment in &thread.comments {
                             let height = wrapped_height(&comment.body, 582.0, 12.0);
-                            self.surface(R::new(25.0, y, 610.0, height + 70.0), true);
-                            self.tag("R", R::new(39.0, y + 14.0, 20.0, 20.0));
-                            self.label(
-                                text("维护者", "Maintainer"),
-                                67.0,
-                                y + 14.0,
-                                130.0,
-                                22.0,
-                                11.0,
-                                false,
-                                true,
-                            );
-                            self.tag(text("回复", "Reply"), R::new(156.0, y + 13.0, 52.0, 22.0));
+                            self.surface(R::new(25.0, y, 610.0, height + 70.0), comment.is_maintainer);
+                            if comment.is_maintainer {
+                                self.tag("R", R::new(39.0, y + 14.0, 20.0, 20.0));
+                                self.label(
+                                    text("维护者", "Maintainer"),
+                                    67.0,
+                                    y + 14.0,
+                                    130.0,
+                                    22.0,
+                                    11.0,
+                                    false,
+                                    true,
+                                );
+                                self.tag(text("回复", "Reply"), R::new(156.0, y + 13.0, 52.0, 22.0));
+                            } else {
+                                // 用户自己通过软件提交的补充反馈，用独立标识与浅色卡片区分维护者回复。
+                                self.tag(text("我", "U"), R::new(39.0, y + 14.0, 20.0, 20.0));
+                                self.label(
+                                    text("我", "You"),
+                                    67.0,
+                                    y + 14.0,
+                                    80.0,
+                                    22.0,
+                                    11.0,
+                                    false,
+                                    true,
+                                );
+                                let badge_w = if crate::i18n::english() { 76.0 } else { 52.0 };
+                                self.tag(
+                                    text("补充", "Follow-up"),
+                                    R::new(112.0, y + 13.0, badge_w, 22.0),
+                                );
+                            }
                             self.label(
                                 comment.created_at.get(..10).unwrap_or(""),
                                 488.0,

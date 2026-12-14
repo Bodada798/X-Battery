@@ -17,7 +17,13 @@ export default {
       configuration(env);
       const url = new URL(request.url);
       if (url.pathname === "/health" && request.method === "GET") {
-        return json({ status: "ok", schema: 1, captureAttachments: true, replyDiagnostics: true });
+        return json({
+          status: "ok",
+          schema: 1,
+          captureAttachments: true,
+          replyDiagnostics: true,
+          userRepliesInThread: true,
+        });
       }
       if (/^\/attachments\/[a-f0-9]{48}$/.test(url.pathname) && ["GET", "HEAD"].includes(request.method)) {
         const item = await env.ATTACHMENTS.get(url.pathname.slice(1));
@@ -133,7 +139,9 @@ export class FeedbackCoordinator {
         return await this.exclusive(`issue:${number}`, () => this.submitReply(number, data, key, owner, ip));
       }
       if (request.method === "GET" && !match[2]) {
-        return await this.exclusive(`issue:${number}`, async () => this.thread(number, await this.storage.get(`issue:${number}`)));
+        const includeUserReplies = url.searchParams.get("includeUserReplies") === "1";
+        return await this.exclusive(`issue:${number}`, async () =>
+          this.thread(number, await this.storage.get(`issue:${number}`), includeUserReplies));
       }
       throw new HttpError(404, "not_found", "Endpoint not found.");
     } catch (error) {
@@ -351,8 +359,14 @@ export class FeedbackCoordinator {
     return null;
   }
 
-  async thread(number, stored) {
-    if (stored.cache && stored.cacheUntil > this.now()) return json(stored.cache);
+  async thread(number, stored, includeUserReplies = false) {
+    // 兼容旧版客户端（<= 1.5.27）：未携带 includeUserReplies=1 时仍仅返回维护者回复。
+    const project = result => includeUserReplies
+      ? result
+      : { ...result, comments: result.comments.filter(comment => comment.isMaintainer) };
+    if (stored.cache && stored.cacheSchema === 2 && stored.cacheUntil > this.now()) {
+      return json(project(stored.cache));
+    }
     let result;
     try { result = await this.github.thread(number); }
     catch (error) {
@@ -362,9 +376,14 @@ export class FeedbackCoordinator {
       throw new HttpError(503, "github_unavailable", "Could not load feedback updates. Try again later.", true);
     }
     if (encoder.encode(JSON.stringify(result)).byteLength < 96 * 1024) {
-      await this.storage.put(`issue:${number}`, { ...stored, cache: result, cacheUntil: this.now() + 30_000 });
+      await this.storage.put(`issue:${number}`, {
+        ...stored,
+        cache: result,
+        cacheSchema: 2,
+        cacheUntil: this.now() + 30_000,
+      });
     }
-    return json(result);
+    return json(project(result));
   }
 
   alarm() {

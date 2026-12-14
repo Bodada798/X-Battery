@@ -595,10 +595,16 @@ fn with_failover<T>(endpoint: &Endpoint, send: impl FnMut(&Endpoint, usize) -> R
     with_failover_raw(endpoint, send).map_err(|error| error.message)
 }
 
+fn valid_route(route: &str) -> bool {
+    let (path, query) = route.split_once('?').unwrap_or((route, ""));
+    path.starts_with("/feedback")
+        && path.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/')
+        && (query.is_empty() || query == "includeUserReplies=1")
+}
+
 fn http_once(endpoint: &Endpoint, method: &str, route: &str, bearer: Option<&str>, body: &[u8], number: usize)
     -> Result<(u32, Vec<u8>), TransportFailure> {
-    if !matches!(method, "GET" | "POST") || !route.starts_with("/feedback")
-        || !route.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/')
+    if !matches!(method, "GET" | "POST") || !valid_route(route)
         || body.len() > MAX_REQUEST || bearer.is_some_and(|key| !reply_key(key)) { return Err(invalid().into()); }
     let attempt = Attempt { started: Instant::now(), number };
     let agent = wide("X-Battery feedback/1");
@@ -982,7 +988,14 @@ fn apply_thread_state(
         entry.issue_closed = Some(closed);
         changed = true;
     }
-    let Some(max_id) = thread.comments.iter().map(|comment| comment.id).max() else {
+    // 仅维护者回复参与未读与通知游标推进，用户自己的补充回复不计入未读提醒。
+    let Some(max_id) = thread
+        .comments
+        .iter()
+        .filter(|comment| comment.is_maintainer)
+        .map(|comment| comment.id)
+        .max()
+    else {
         return changed;
     };
     if entry.latest_reply_id.is_none_or(|prev| max_id > prev) {
@@ -1084,7 +1097,7 @@ pub fn poll_unread_replies() -> ReplyPollOutcome {
 
     let mut fetched = Vec::new();
     for number in numbers {
-        if let Ok(thread) = refresh(number) {
+        if let Ok(thread) = refresh_with_options(number, false) {
             fetched.push((number, thread));
         }
     }
@@ -1273,19 +1286,28 @@ fn valid_thread(number: u64, value: &Thread) -> bool {
         || !matches!(issue.state.as_str(), "open" | "closed") || !text(&issue.body, 0, 65536, true)
         || !timestamp(&issue.created_at) || !timestamp(&issue.updated_at) || value.comments.len() > 300 { return false; }
     let mut ids = BTreeSet::new();
-    value.comments.iter().all(|comment| comment.is_maintainer && ids.insert(comment.id)
+    value.comments.iter().all(|comment| ids.insert(comment.id)
         && comment_url(number, comment.id, &comment.url) && text(&comment.body, 0, 65536, true)
         && text(&comment.author, 1, 100, false) && timestamp(&comment.created_at))
 }
 
-pub fn refresh(number: u64) -> Result<Thread, String> {
+fn refresh_with_options(number: u64, include_user_replies: bool) -> Result<Thread, String> {
     let endpoint = required_endpoint()?;
     let stored = stored_number(number)?;
-    let (status, bytes) = http(&endpoint, "GET", &format!("/feedback/{number}"), Some(&stored.reply_key), &[])?;
+    let route = if include_user_replies {
+        format!("/feedback/{number}?includeUserReplies=1")
+    } else {
+        format!("/feedback/{number}")
+    };
+    let (status, bytes) = http(&endpoint, "GET", &route, Some(&stored.reply_key), &[])?;
     if status != 200 { return Err(service_error()); }
     let thread: Thread = serde_json::from_slice(&bytes).map_err(|_| service_error())?;
     if !valid_thread(number, &thread) { return Err(service_error()); }
     Ok(thread)
+}
+
+pub fn refresh(number: u64) -> Result<Thread, String> {
+    refresh_with_options(number, true)
 }
 
 #[derive(Serialize)]
@@ -2484,5 +2506,78 @@ mod tests {
         ).unwrap();
         assert!(legacy.app_version.is_none());
         assert!(legacy.diagnostics.is_none());
+    }
+
+    #[test]
+    fn user_follow_up_comments_are_valid_in_thread_but_never_trigger_unread_notices() {
+        assert!(valid_route("/feedback/18"));
+        assert!(valid_route("/feedback/18?includeUserReplies=1"));
+        assert!(valid_route("/feedback/18/replies"));
+        assert!(!valid_route("/feedback/18?includeUserReplies=0"));
+        assert!(!valid_route("/feedback/18?foo=bar"));
+        assert!(!valid_route("/other/18"));
+
+        let mut entry = stored();
+        entry.status = Status::Completed;
+        entry.number = Some(18);
+        entry.url = Some(format!("{REPOSITORY}/issues/18"));
+        let mut history = History { schema: 1, entries: vec![entry] };
+
+        // 仅有用户自己的补充回复时，valid_thread 接受，但不触发未读标记或系统通知。
+        let user_only = Thread {
+            issue: Issue {
+                number: 18,
+                url: format!("{REPOSITORY}/issues/18"),
+                title: "[设备适配] Test Mouse".into(),
+                state: "open".into(),
+                body: "问题描述".into(),
+                created_at: "2026-12-14T08:00:00Z".into(),
+                updated_at: "2026-12-14T08:10:00Z".into(),
+            },
+            comments: vec![Comment {
+                id: 301,
+                body: "我自己补充的复测说明".into(),
+                author: "youmikk".into(),
+                created_at: "2026-12-14T08:10:00Z".into(),
+                url: format!("{REPOSITORY}/issues/18#issuecomment-301"),
+                is_maintainer: false,
+            }],
+            comments_truncated: false,
+        };
+        assert!(valid_thread(18, &user_only));
+        apply_thread_state(&mut history, 18, &user_only, false);
+        assert_eq!(count_unread(&history), 0);
+        assert!(pending_notices_from_history(&history).is_empty());
+
+        // 维护者回复后才记为未读并产生通知；之后用户再发更大 ID 的补充也不会把已读维护者回复重新标为未读。
+        let mut mixed = user_only.clone();
+        mixed.comments.push(Comment {
+            id: 302,
+            body: "已修复，请更新。".into(),
+            author: "youmikk".into(),
+            created_at: "2026-12-14T08:20:00Z".into(),
+            url: format!("{REPOSITORY}/issues/18#issuecomment-302"),
+            is_maintainer: true,
+        });
+        assert!(valid_thread(18, &mixed));
+        apply_thread_state(&mut history, 18, &mixed, false);
+        assert_eq!(count_unread(&history), 1);
+        assert_eq!(pending_notices_from_history(&history)[0].reply_id, 302);
+
+        apply_thread_state(&mut history, 18, &mixed, true);
+        assert_eq!(count_unread(&history), 0);
+
+        mixed.comments.push(Comment {
+            id: 303,
+            body: "收到，已更新测试通过！".into(),
+            author: "youmikk".into(),
+            created_at: "2026-12-14T08:30:00Z".into(),
+            url: format!("{REPOSITORY}/issues/18#issuecomment-303"),
+            is_maintainer: false,
+        });
+        assert!(valid_thread(18, &mixed));
+        apply_thread_state(&mut history, 18, &mixed, false);
+        assert_eq!(count_unread(&history), 0);
+        assert!(pending_notices_from_history(&history).is_empty());
     }
 }

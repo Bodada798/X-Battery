@@ -1,6 +1,26 @@
 import { API_ORIGIN, REPOSITORY, HttpError, checkedIssueNumber, checkGithubUrl, encoder } from "./security.mjs";
 
 const RECOVERY_PAGES = 5;
+const REPLY_MARKER_RE = /<!-- r-battery-reply:[a-f0-9]{64} -->/;
+
+function unescapePublicText(value) {
+  return value
+    .replace(/\\([\\`*_{}\[\]()#+.!|~-])/g, "$1")
+    .replace(/&gt;/g, ">")
+    .replace(/&lt;/g, "<")
+    .replace(/&amp;/g, "&")
+    .replace(/@\u200b/g, "@");
+}
+
+function extractUserReplyBody(raw) {
+  // 剥离中继附加的隐藏标记、折叠诊断块与固定标题，还原用户在客户端输入的补充正文。
+  const stripped = String(raw ?? "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/\n*<!-- r-battery-reply:[a-f0-9]{64} -->\s*$/g, "")
+    .replace(/\n*### 补充诊断信息\n+<details>\n<summary>展开查看补充诊断信息<\/summary>[\s\S]*?<\/details>\s*$/g, "")
+    .replace(/^\*\*反馈者补充\*\*(?:（应用版本：[^\n）]+）)?\n+/, "");
+  return unescapePublicText(stripped).trim();
+}
 
 export class GithubRejected extends Error {
   constructor(status) { super("GitHub rejected the request."); this.status = status; }
@@ -159,10 +179,27 @@ export class Github {
         createdAt: value.created_at,
         updatedAt: value.updated_at,
       },
-      comments: comments.filter(row => ["OWNER", "MEMBER", "COLLABORATOR"].includes(row.author_association)
-        && typeof row.body === "string" && !/<!-- r-battery-reply:[a-f0-9]{64} -->/.test(row.body))
-        .map(row => ({ ...this.commentReceipt(row, number), body: row.body,
-          author: String(row.user?.login ?? ""), isMaintainer: true })),
+      comments: comments.flatMap(row => {
+        if (typeof row.body !== "string") return [];
+        const isRelayReply = REPLY_MARKER_RE.test(row.body);
+        if (isRelayReply) {
+          // 仅接受中继账号发布且携带回复标记的补充评论，防止外部评论伪造用户气泡。
+          if (!this.authored(row)) return [];
+          return [{
+            ...this.commentReceipt(row, number),
+            body: extractUserReplyBody(row.body),
+            author: String(row.user?.login ?? ""),
+            isMaintainer: false,
+          }];
+        }
+        if (!["OWNER", "MEMBER", "COLLABORATOR"].includes(row.author_association)) return [];
+        return [{
+          ...this.commentReceipt(row, number),
+          body: row.body,
+          author: String(row.user?.login ?? ""),
+          isMaintainer: true,
+        }];
+      }),
       commentsTruncated: truncated,
     };
     while (result.comments.length && encoder.encode(JSON.stringify(result)).byteLength > 500 * 1024) {

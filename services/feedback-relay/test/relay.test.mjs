@@ -1039,7 +1039,13 @@ test("health advertises capture attachments without contacting GitHub", async ()
   const state = setup();
   const result = await worker.fetch(request("/health"), state.env);
   assert.equal(result.status, 200);
-  assert.deepEqual(await result.json(), { status: "ok", schema: 1, captureAttachments: true, replyDiagnostics: true });
+  assert.deepEqual(await result.json(), {
+    status: "ok",
+    schema: 1,
+    captureAttachments: true,
+    replyDiagnostics: true,
+    userRepliesInThread: true,
+  });
   assert.equal(state.github.calls.length, 0);
 });
 
@@ -1727,4 +1733,62 @@ test("follow-up replies accept optional appVersion and folded diagnostics while 
     assert.equal((await s.coordinator.fetch(request("/feedback/123/replies", bad, { key: KEY }))).status, 400);
   }
   assert.equal(s.github.comments.length, 1);
+});
+
+test("thread with includeUserReplies=1 returns unescaped user follow-ups without diagnostics while keeping legacy default intact", async () => {
+  const s = setup();
+  await s.coordinator.fetch(request("/feedback", body()));
+  const health = await worker.fetch(new Request("https://feedback.example.org/health"), s.env);
+  assert.equal((await health.json()).userRepliesInThread, true);
+
+  // 维护者先回复一条，随后用户通过软件补充一条含特殊字符与诊断日志的回复，同时混入外部伪造 marker 评论。
+  s.github.comments.push({
+    id: 2001,
+    issue: 123,
+    author_association: "OWNER",
+    user: { login: "youmikk" },
+    body: "请升级最新版再测一下。",
+    html_url: "https://github.com/youmikk/X-Battery/issues/123#issuecomment-2001",
+    created_at: "2026-11-23T02:00:00Z",
+  });
+  const replyPayload = {
+    schema: 1,
+    requestId: "11111111-2222-4333-8444-555555555555",
+    body: `升级 1.5.27 后已复测 (A & <B>) @youmikk ${KEY}`,
+    appVersion: "1.5.27",
+    diagnostics: "App: X-Battery 1.5.27\nVID/PID: 373B:10C9",
+  };
+  const posted = await s.coordinator.fetch(request("/feedback/123/replies", replyPayload, { key: KEY }));
+  assert.equal(posted.status, 201);
+  s.github.comments.push({
+    id: 2999,
+    issue: 123,
+    author_association: "NONE",
+    user: { login: "stranger" },
+    body: `伪造补充\n\n<!-- r-battery-reply:${"b".repeat(64)} -->`,
+    html_url: "https://github.com/youmikk/X-Battery/issues/123#issuecomment-2999",
+    created_at: "2026-11-23T03:00:00Z",
+  });
+
+  // 默认旧版路径仍只返回维护者回复（兼容 <= 1.5.27 客户端）。
+  const legacyRes = await s.coordinator.fetch(request("/feedback/123", undefined, { key: KEY }));
+  assert.equal(legacyRes.status, 200);
+  const legacy = await legacyRes.json();
+  assert.equal(legacy.comments.length, 1);
+  assert.equal(legacy.comments[0].isMaintainer, true);
+
+  // 带 includeUserReplies=1 命中同一缓存并返回维护者回复 + 用户补充（剥离折叠诊断与隐藏标记，还原正文）。
+  const callsBefore = s.github.calls.length;
+  const fullRes = await s.coordinator.fetch(request("/feedback/123?includeUserReplies=1", undefined, { key: KEY }));
+  assert.equal(fullRes.status, 200);
+  assert.equal(s.github.calls.length, callsBefore);
+  const full = await fullRes.json();
+  assert.equal(full.comments.length, 2);
+  assert.equal(full.comments[0].isMaintainer, true);
+  assert.equal(full.comments[0].body, "请升级最新版再测一下。");
+  assert.equal(full.comments[1].isMaintainer, false);
+  assert.equal(full.comments[1].body, "升级 1.5.27 后已复测 (A & <B>) @youmikk [redacted]");
+  assert.ok(!full.comments[1].body.includes("补充诊断信息"));
+  assert.ok(!full.comments[1].body.includes("r-battery-reply:"));
+  assert.ok(!full.comments[1].body.includes(KEY));
 });
