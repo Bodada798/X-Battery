@@ -5,45 +5,74 @@ pub(super) const TRAY_CALLBACK_MSG: u32 = 0x8000 + 100;
 /// Taskbar-adjacent strip callback. It routes into the same quick-view popup.
 pub(super) const TASKBAR_CALLBACK_MSG: u32 = 0x8000 + 101;
 
+// Shell 可能同时发送 WM_LBUTTONUP 和 NIN_SELECT，仅执行第一次通知。
+pub(super) const NIN_SELECT: u32 = 0x0400;
+pub(super) const NIN_KEYSELECT: u32 = 0x0401;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TrayAction {
+    Open,
+    Close,
+    Main,
+    Menu,
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct TrayClicks {
-    pub(super) pending: Option<(u32, bool)>,
-    pub(super) pressed_was_open: Option<bool>,
-    pub(super) suppress_release: bool,
+    pressed_was_open: Option<bool>,
+    last_release: Option<u32>,
+    suppress_release: bool,
 }
 
 impl TrayClicks {
-    pub(super) fn press(&mut self, was_open: bool) {
-        self.pressed_was_open = Some(was_open);
-        self.suppress_release = false;
-    }
-
-    pub(super) fn release(&mut self, timestamp: u32, was_open: bool) -> bool {
-        if self.suppress_release || self.pending.is_some() {
-            return false;
+    /// 首次松开马上切换面板。只记录时间戳来识别重复通知和随后的双击。
+    pub(super) fn handle(
+        &mut self,
+        event: u32,
+        timestamp: u32,
+        interval: u32,
+        was_open: bool,
+    ) -> Option<TrayAction> {
+        use winapi::um::winuser::{
+            WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP,
+        };
+        let recent = self.last_release.is_some_and(|t| timestamp.wrapping_sub(t) <= interval);
+        let toggle = |open| if open { TrayAction::Close } else { TrayAction::Open };
+        match event {
+            WM_LBUTTONDOWN => {
+                self.pressed_was_open = Some(was_open);
+                self.suppress_release = false;
+                None
+            }
+            WM_LBUTTONUP | NIN_SELECT => {
+                if self.suppress_release || (self.pressed_was_open.is_none() && recent) {
+                    return None;
+                }
+                self.last_release = Some(timestamp);
+                Some(toggle(self.pressed_was_open.take().unwrap_or(was_open)))
+            }
+            WM_LBUTTONDBLCLK if !self.suppress_release => {
+                self.last_release = None;
+                if recent {
+                    self.pressed_was_open = None;
+                    self.suppress_release = true;
+                    Some(TrayAction::Main)
+                } else {
+                    // 只有来自这个托盘图标的连续点击才打开主窗口。
+                    self.pressed_was_open = Some(was_open);
+                    None
+                }
+            }
+            NIN_KEYSELECT => {
+                *self = Self::default();
+                Some(toggle(was_open))
+            }
+            WM_RBUTTONUP | WM_CONTEXTMENU => {
+                *self = Self::default();
+                Some(TrayAction::Menu)
+            }
+            _ => None,
         }
-        self.pending = Some((timestamp, self.pressed_was_open.take().unwrap_or(was_open)));
-        true
-    }
-
-    pub(super) fn double_click(&mut self, timestamp: u32, interval: u32) -> bool {
-        if self.suppress_release {
-            return false;
-        }
-        let valid = self.pending.take().is_some_and(|(first, _)| {
-            timestamp.wrapping_sub(first) <= interval
-        });
-        self.pressed_was_open = None;
-        self.suppress_release = valid;
-        valid
-    }
-
-    pub(super) fn finish_single(&mut self) -> Option<bool> {
-        self.pending.take().map(|(_, was_open)| was_open)
-    }
-
-    pub(super) fn cancel(&mut self) {
-        *self = Self::default();
     }
 }
 
@@ -227,9 +256,14 @@ impl TrayCtl {
                     }
                 }
             } else {
-                // Mock runs have a separate mutex; also keep their tray GUID
-                // separate so previewing cannot replace the real app's entry.
-                let slot = if crate::mock::enabled() { 128 } else { 0 };
+                // Keep tests and previews from replacing the real app's tray GUID.
+                let slot = if cfg!(test) {
+                    254
+                } else if crate::mock::enabled() {
+                    128
+                } else {
+                    0
+                };
                 if let Some(id) = add(icon, &tip, slot) {
                     entries.push(TrayEntry {
                         present: true,
@@ -253,14 +287,14 @@ impl TrayCtl {
         self.enabled.get() && self.entries.borrow().iter().any(|entry| entry.present)
     }
 
-    pub(super) fn device_for_callback(&self, wp: usize, lp: isize) -> Option<String> {
+    pub(super) fn callback_id(&self, wp: usize, lp: isize) -> Option<win32::TrayId> {
         let v4 = (lp as u32) >> 16;
         let uid = if v4 != 0 { v4 } else { wp as u32 };
         self.entries
             .borrow()
             .iter()
             .find(|e| e.present && e.id.uid == uid)
-            .map(|e| e.key.clone())
+            .map(|e| e.id)
     }
 
     pub(super) fn re_add(&self) {

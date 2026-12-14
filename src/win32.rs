@@ -434,6 +434,8 @@ pub const NIF_MESSAGE: u32 = 0x0000_0001;
 pub const NIF_ICON: u32 = 0x0000_0002;
 pub const NIF_TIP: u32 = 0x0000_0004;
 pub const NIF_GUID: u32 = 0x0000_0020;
+// NOTIFYICON_VERSION_4 默认隐藏标准悬浮提示，必须显式要求 Shell 显示。
+const NIF_SHOWTIP: u32 = 0x0000_0080;
 
 // `GUID`。`#[repr(C)]` 布局与 `guiddef.h` 一致。
 //
@@ -499,16 +501,53 @@ fn notify_icon_data(hwnd: Handle, callback_message: u32, guid: Guid) -> NotifyIc
     n
 }
 
-fn copy_tip(dst: &mut [u16; 128], tip: &str) {
-    let mut i = 0;
-    for c in tip.encode_utf16() {
-        if i + 1 >= dst.len() {
-            break; // 留一个位置给结尾的 NUL
+impl NotifyIconDataW {
+    /// 注册、降级到 uID 和更新提示时均须保留标准悬浮提示。
+    fn set_tip(&mut self, tip: &str) {
+        self.flags |= NIF_TIP | NIF_SHOWTIP;
+        let mut used = 0;
+        for ch in tip.chars() {
+            let next = used + ch.len_utf16();
+            if ch == '\0' || next >= self.sz_tip.len() {
+                break; // 保留 NUL，避免截断 UTF-16 代理对。
+            }
+            ch.encode_utf16(&mut self.sz_tip[used..next]);
+            used = next;
         }
-        dst[i] = c;
-        i += 1;
+        self.sz_tip[used] = 0;
     }
-    dst[i] = 0;
+}
+
+#[cfg(test)]
+mod tray_tooltip_tests {
+    use super::*;
+
+    #[test]
+    fn version_four_requests_standard_tooltips_for_both_ids_and_updates() {
+        for flags in [NIF_MESSAGE | NIF_ICON | NIF_GUID, NIF_MESSAGE | NIF_ICON, NIF_GUID, 0] {
+            let mut data = notify_icon_data(std::ptr::null_mut(), 0, tray_guid_at(0));
+            data.flags = flags;
+            let tip = "外环  鼠标 · 76%\n内环  键盘 · 100%";
+            data.set_tip(tip);
+            assert_eq!(data.flags, flags | NIF_TIP | 0x80);
+            let len = data.sz_tip.iter().position(|&v| v == 0).unwrap();
+            assert_eq!(String::from_utf16(&data.sz_tip[..len]).unwrap(), tip);
+            data.set_tip("充电中");
+            assert_eq!(data.sz_tip[3], 0);
+        }
+    }
+
+    #[test]
+    fn tip_reserves_a_terminator_and_never_splits_a_surrogate_pair() {
+        for n in [125, 126, 127, 128] {
+            let mut data = notify_icon_data(std::ptr::null_mut(), 0, tray_guid_at(0));
+            data.set_tip(&format!("{}🎧", "a".repeat(n)));
+            let end = data.sz_tip.iter().position(|&v| v == 0).unwrap();
+            let tip = String::from_utf16(&data.sz_tip[..end]).unwrap();
+            assert_eq!(tip.ends_with('🎧'), n == 125);
+            assert_eq!(end, if n == 126 { 126 } else { 127 });
+        }
+    }
 }
 
 /// 托盘图标的身份。
@@ -596,10 +635,10 @@ pub fn tray_add(
 ) -> Option<TrayId> {
     let guid = tray_guid_at(slot);
     let mut n = notify_icon_data(hwnd, callback_message, guid);
-    n.flags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_GUID;
+    n.flags = NIF_MESSAGE | NIF_ICON | NIF_GUID;
     n.uid = TRAY_FALLBACK_UID + slot as u32;
     n.hicon = hicon;
-    copy_tip(&mut n.sz_tip, tip);
+    n.set_tip(tip);
     // SAFETY: 同上。
     let mut ok = unsafe { Shell_NotifyIconW(NIM_ADD, &n) != 0 };
     if !ok {
@@ -624,10 +663,10 @@ pub fn tray_add(
 
     let id = TrayId { guid, uid: TRAY_FALLBACK_UID + slot as u32, uses_guid: false };
     let mut p = notify_icon_data(hwnd, callback_message, guid);
-    p.flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    p.flags = NIF_MESSAGE | NIF_ICON;
     p.uid = id.uid;
     p.hicon = hicon;
-    copy_tip(&mut p.sz_tip, tip);
+    p.set_tip(tip);
     // SAFETY: 同上。
     if unsafe { Shell_NotifyIconW(NIM_ADD, &p) } == 0 {
         return None;
@@ -645,8 +684,7 @@ pub fn tray_update(hwnd: Handle, id: TrayId, hicon: Option<Handle>, tip: Option<
         n.hicon = h;
     }
     if let Some(t) = tip {
-        n.flags |= NIF_TIP;
-        copy_tip(&mut n.sz_tip, t);
+        n.set_tip(t);
     }
     // SAFETY: 同上。
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &n) != 0 }

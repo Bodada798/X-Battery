@@ -31,7 +31,7 @@ mod tests;
 use actions::{handle_act, UiEnv};
 use mock_support::{apply_mock_cmd, is_mock_rog_mouse, mock_basic_snapshot, mock_rog_state};
 use store_updates::{StorePreparationAction, StoreUpdates};
-use tray::{tray_log, TrayClicks, TrayCtl, TASKBAR_CALLBACK_MSG, TRAY_CALLBACK_MSG};
+use tray::{tray_log, TrayAction, TrayClicks, TrayCtl, TASKBAR_CALLBACK_MSG, TRAY_CALLBACK_MSG};
 
 /// 窗口标题。用产品名，不写具体型号 —— 这是个通用 ROG 鼠标工具。
 /// `main.rs` 的单实例检查靠这个标题找已有窗口，两处必须一致。
@@ -3570,10 +3570,8 @@ pub fn run(
     // 发到 `TRAY_CALLBACK_MSG`，由 `msg_window` 接收。nwg 那条「托盘事件」
     // 通道已经不参与，所以这里用裸处理器。
     let shared_tray = Arc::clone(&shared);
-    const CLICK_TIMER: usize = 87;
     const TASKBAR_TIMER: usize = 89;
     let clicks = Cell::new(TrayClicks::default());
-    let anchor = Cell::new(win32::Rect::default());
     let taskbar_strip = Rc::clone(&taskbar_widget);
     let tray_retry_ticks = Cell::new(0u8);
     let tray_handler = unsafe {
@@ -3581,7 +3579,6 @@ pub fn run(
             let message_hwnd = h as win32::Handle;
             if taskbar_created != 0 && msg == taskbar_created {
                 clicks.set(TrayClicks::default());
-                win32::KillTimer(message_hwnd, CLICK_TIMER);
                 tray_tb.re_add();
                 return Some(0);
             }
@@ -3609,9 +3606,8 @@ pub fn run(
                     taskbar_strip.tick();
                     return Some(0);
                 }
-                // A previous standard-tray click must not later toggle this popup.
+                // The taskbar strip starts a separate gesture from the tray icon.
                 clicks.set(TrayClicks::default());
-                win32::KillTimer(message_hwnd, CLICK_TIMER);
                 if wp == crate::taskbar_widget::CLICK_QUERY_OPEN {
                     return Some(isize::from(popup_tray.was_open()));
                 }
@@ -3645,60 +3641,48 @@ pub fn run(
                 }
                 return Some(0);
             }
-            if msg == 0x0113 && wp == CLICK_TIMER {
-                win32::KillTimer(message_hwnd, CLICK_TIMER);
-                let mut click = clicks.get();
-                let was_open = click.finish_single();
-                clicks.set(click);
-                if let Some(was_open) = was_open {
-                    if was_open {
-                        popup_tray.hide();
-                    } else {
-                        let (readings, cfg, dpi, estimates, generation) = {
-                            let s = lock_shared(&shared_tray);
-                            (
-                                s.readings.clone(),
-                                s.cfg.clone(),
-                                popup_dpi_states(&s),
-                                popup_estimates(&s),
-                                s.refresh_generation,
-                            )
-                        };
-                        popup_tray.update(&readings, &cfg, &dpi, &estimates, generation);
-                        if tray_tb.available() || taskbar_strip.host_available() {
-                            popup_tray.show(anchor.get());
-                        }
-                    }
-                }
-                return Some(0);
-            }
             if msg != TRAY_CALLBACK_MSG {
                 return None;
             }
-            if tray_tb.device_for_callback(wp, lp).is_none() {
+            let event = (lp as u32) & 0xffff;
+            // 悬浮文字由 Shell 显示，鼠标移动时不查询图标位置或进入弹窗逻辑。
+            if event == winapi::um::winuser::WM_MOUSEMOVE {
                 return Some(0);
             }
-            let event = (lp as u32) & 0xffff;
-            let timestamp = win32::GetMessageTime() as u32;
-            let icon_rect = tray_tb
-                .entries
-                .borrow()
-                .first()
-                .and_then(|entry| win32::tray_rect(message_hwnd, entry.id));
-            let (x, y) = nwg::GlobalCursor::position();
-            let current = icon_rect.unwrap_or(win32::Rect {
-                left: x,
-                top: y,
-                right: x + 16,
-                bottom: y + 16,
-            });
-            match event {
-                0x0205 | 0x007b => {
-                    let mut click = clicks.get();
-                    click.cancel();
-                    clicks.set(click);
-                    win32::KillTimer(message_hwnd, CLICK_TIMER);
+            let Some(id) = tray_tb.callback_id(wp, lp) else { return Some(0) };
+            let mut click = clicks.get();
+            let action = click.handle(
+                event,
+                win32::GetMessageTime() as u32,
+                win32::GetDoubleClickTime(),
+                popup_tray.was_open(),
+            );
+            // ShowWindow / popup 可能同步重入消息处理器，先保存手势状态。
+            clicks.set(click);
+            match action {
+                Some(TrayAction::Open) => {
+                    let rect = win32::tray_rect(message_hwnd, id).unwrap_or_else(|| {
+                        let (x, y) = nwg::GlobalCursor::position();
+                        win32::Rect { left: x, top: y, right: x + 16, bottom: y + 16 }
+                    });
+                    // 每次设备或设置更新时，popup_events.update 已同步最新快照。
+                    // 直接显示，避免在点击路径上等待后台设备锁。
+                    popup_tray.show(rect);
+                }
+                Some(TrayAction::Close) => popup_tray.hide(),
+                Some(TrayAction::Main) => {
                     popup_tray.hide();
+                    canvas_tray.with_ui_mut(|u| {
+                        u.page = Page::Home;
+                        u.initial_route_done = true;
+                    });
+                    win32::ShowWindow(hwnd, 9);
+                    win32::SetForegroundWindow(hwnd);
+                    canvas_tray.repaint_now();
+                }
+                Some(TrayAction::Menu) => {
+                    popup_tray.hide();
+                    let (x, y) = nwg::GlobalCursor::position();
                     if let Some((parent, id)) = mi_home.handle.hmenu_item() {
                         let text = win32::to_wide(crate::ui::feedback::text("打开主页", "Open home"));
                         win32::ModifyMenuW(parent as win32::Handle, id, 0, id as usize, text.as_ptr());
@@ -3715,64 +3699,7 @@ pub fn run(
                     }
                     menu.popup(x, y);
                 }
-                0x0201 => {
-                    let mut click = clicks.get();
-                    click.press(popup_tray.was_open());
-                    clicks.set(click);
-                    anchor.set(current);
-                }
-                0x0203 => {
-                    let mut click = clicks.get();
-                    let double = click.double_click(timestamp, win32::GetDoubleClickTime());
-                    if !double && !click.suppress_release {
-                        click.press(popup_tray.was_open());
-                        anchor.set(current);
-                    }
-                    clicks.set(click);
-                    win32::KillTimer(message_hwnd, CLICK_TIMER);
-                    if double {
-                        popup_tray.hide();
-                        canvas_tray.with_ui_mut(|u| {
-                            u.page = Page::Home;
-                            u.initial_route_done = true;
-                        });
-                        win32::ShowWindow(hwnd, 9);
-                        win32::SetForegroundWindow(hwnd);
-                        canvas_tray.repaint_now();
-                    }
-                }
-                0x0202 | 0x0400 => {
-                    let mut click = clicks.get();
-                    let single = click.release(timestamp, popup_tray.was_open());
-                    clicks.set(click);
-                    if single {
-                        anchor.set(current);
-                        win32::SetTimer(message_hwnd, CLICK_TIMER, win32::GetDoubleClickTime(), 0);
-                    }
-                }
-                0x0401 => {
-                    let mut click = clicks.get();
-                    click.cancel();
-                    clicks.set(click);
-                    win32::KillTimer(message_hwnd, CLICK_TIMER);
-                    if popup_tray.was_open() {
-                        popup_tray.hide();
-                    } else {
-                        let (readings, cfg, dpi, estimates, generation) = {
-                            let s = lock_shared(&shared_tray);
-                            (
-                                s.readings.clone(),
-                                s.cfg.clone(),
-                                popup_dpi_states(&s),
-                                popup_estimates(&s),
-                                s.refresh_generation,
-                            )
-                        };
-                        popup_tray.update(&readings, &cfg, &dpi, &estimates, generation);
-                        popup_tray.show(current);
-                    }
-                }
-                _ => {}
+                None => {}
             }
             Some(0)
         })

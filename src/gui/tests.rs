@@ -4102,76 +4102,92 @@ use super::store_updates::StorePreparation;
 }
 
 mod tray_click_tests {
-    use super::TrayClicks;
+    use super::tray::{TrayAction::*, TrayClicks, NIN_KEYSELECT, NIN_SELECT};
+    use winapi::um::winuser::{
+        WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP,
+    };
 
     #[test]
     fn single_click_and_duplicate_select_only_toggle_popup_once() {
-        let mut clicks = TrayClicks::default();
-        clicks.press(false);
-        assert!(clicks.release(1000, false));
-        assert!(!clicks.release(1001, false));
-        assert_eq!(clicks.finish_single(), Some(false));
-        assert_eq!(clicks.finish_single(), None);
-        assert!(!clicks.double_click(1200, 500));
+        for (first, duplicate) in [(WM_LBUTTONUP, NIN_SELECT), (NIN_SELECT, WM_LBUTTONUP)] {
+            let mut clicks = TrayClicks::default();
+            assert_eq!(clicks.handle(WM_LBUTTONDOWN, 900, 500, false), None);
+            // No timer tick or second event needed to open.
+            assert_eq!(clicks.handle(first, 1000, 500, false), Some(Open));
+            assert_eq!(clicks.handle(duplicate, 1001, 500, true), None);
+            assert_eq!(clicks.handle(duplicate, 1002, 500, true), None);
+            assert_eq!(clicks.handle(WM_LBUTTONDBLCLK, 1600, 500, false), None);
+        }
     }
 
     #[test]
     fn double_notification_without_first_local_click_falls_back_to_single() {
         let mut clicks = TrayClicks::default();
-        assert!(!clicks.double_click(1000, 500));
-        clicks.press(false);
-        assert!(clicks.release(1010, false));
-        assert_eq!(clicks.finish_single(), Some(false));
+        assert_eq!(clicks.handle(WM_LBUTTONDBLCLK, 1000, 500, false), None);
+        assert_eq!(clicks.handle(WM_LBUTTONUP, 1010, 500, false), Some(Open));
     }
 
     #[test]
-    fn genuine_double_click_consumes_pending_single_and_trailing_releases() {
+    fn genuine_double_click_opens_main_once_and_consumes_trailing_releases() {
         let mut clicks = TrayClicks::default();
-        clicks.press(false);
-        assert!(clicks.release(1000, false));
-        assert!(clicks.double_click(1100, 500));
-        assert!(!clicks.double_click(1101, 500));
-        assert!(!clicks.release(1110, false));
-        assert_eq!(clicks.finish_single(), None);
+        assert_eq!(clicks.handle(WM_LBUTTONDOWN, 990, 500, false), None);
+        assert_eq!(clicks.handle(WM_LBUTTONUP, 1000, 500, false), Some(Open));
+        assert_eq!(clicks.handle(NIN_SELECT, 1002, 500, true), None);
+        assert_eq!(clicks.handle(WM_LBUTTONDBLCLK, 1100, 500, true), Some(Main));
+        assert_eq!(clicks.handle(WM_LBUTTONDBLCLK, 1101, 500, false), None);
+        assert_eq!(clicks.handle(WM_LBUTTONUP, 1110, 500, false), None);
+        assert_eq!(clicks.handle(NIN_SELECT, 1111, 500, false), None);
     }
 
     #[test]
     fn double_click_does_not_reopen_popup_on_release() {
         let mut clicks = TrayClicks::default();
-        clicks.press(false);
-        assert!(clicks.release(1000, false));
-        assert!(clicks.double_click(1100, 500));
-        assert_eq!(clicks.finish_single(), None);
-        assert!(!clicks.release(1110, false));
-        assert!(!clicks.release(1111, false));
-        clicks.press(false);
-        assert!(clicks.release(1300, false));
-        assert_eq!(clicks.finish_single(), Some(false));
+        assert_eq!(clicks.handle(WM_LBUTTONDOWN, 990, 500, true), None);
+        assert_eq!(clicks.handle(WM_LBUTTONUP, 1000, 500, false), Some(Close));
+        assert_eq!(clicks.handle(WM_LBUTTONDBLCLK, 1100, 500, false), Some(Main));
+        assert_eq!(clicks.handle(WM_LBUTTONUP, 1110, 500, false), None);
+        assert_eq!(clicks.handle(NIN_SELECT, 1111, 500, false), None);
+        assert_eq!(clicks.handle(WM_LBUTTONDOWN, 1290, 500, false), None);
+        assert_eq!(clicks.handle(WM_LBUTTONUP, 1300, 500, false), Some(Open));
     }
 
     #[test]
     fn expired_click_and_cancelled_click_cannot_open_main_window() {
-        let mut clicks = TrayClicks::default();
-        assert!(clicks.release(1000, false));
-        assert!(!clicks.double_click(1600, 500));
-        assert!(clicks.release(1700, false));
-        clicks.cancel();
-        assert!(!clicks.double_click(1750, 500));
-        assert_eq!(clicks.finish_single(), None);
+        for cancel in [WM_CONTEXTMENU, WM_RBUTTONUP] {
+            let mut clicks = TrayClicks::default();
+            assert_eq!(clicks.handle(WM_LBUTTONUP, 1000, 500, false), Some(Open));
+            assert_eq!(clicks.handle(WM_LBUTTONDBLCLK, 1600, 500, true), None);
+            assert_eq!(clicks.handle(WM_LBUTTONUP, 1700, 500, false), Some(Close));
+            assert_eq!(clicks.handle(cancel, 1720, 500, false), Some(Menu));
+            assert_eq!(clicks.handle(WM_LBUTTONDBLCLK, 1750, 500, false), None);
+        }
     }
 
     #[test]
     fn popup_open_state_is_captured_before_deactivation() {
         let mut clicks = TrayClicks::default();
-        clicks.press(true);
-        assert!(clicks.release(1000, false));
-        assert_eq!(clicks.finish_single(), Some(true));
+        assert_eq!(clicks.handle(WM_LBUTTONDOWN, 900, 500, true), None);
+        assert_eq!(clicks.handle(WM_LBUTTONUP, 1000, 500, false), Some(Close));
+        assert_eq!(clicks.handle(WM_LBUTTONDOWN, 1010, 500, false), None);
+        assert_eq!(clicks.handle(WM_LBUTTONUP, 1020, 500, false), Some(Open));
     }
 
     #[test]
     fn system_message_timestamp_wrap_keeps_double_click_valid() {
         let mut clicks = TrayClicks::default();
-        assert!(clicks.release(u32::MAX - 20, false));
-        assert!(clicks.double_click(20, 500));
+        assert_eq!(clicks.handle(WM_LBUTTONUP, u32::MAX - 20, 500, false), Some(Open));
+        assert_eq!(clicks.handle(WM_LBUTTONDBLCLK, 20, 500, true), Some(Main));
+    }
+
+    #[test]
+    fn hover_does_not_toggle_and_keyboard_or_select_only_events_are_immediate() {
+        let mut clicks = TrayClicks::default();
+        assert_eq!(clicks.handle(WM_MOUSEMOVE, 10, 5000, false), None);
+        assert_eq!(clicks.handle(NIN_SELECT, 20, 5000, false), Some(Open));
+        assert_eq!(clicks.handle(WM_MOUSEMOVE, 30, 5000, true), None);
+        assert_eq!(clicks.handle(NIN_KEYSELECT, 50, 5000, true), Some(Close));
+        assert_eq!(clicks.handle(NIN_KEYSELECT, 60, 5000, false), Some(Open));
+        assert_eq!(clicks.handle(NIN_SELECT, 70, 5000, true), Some(Close));
+        assert_eq!(clicks.handle(NIN_SELECT, 5071, 5000, false), Some(Open));
     }
 }
