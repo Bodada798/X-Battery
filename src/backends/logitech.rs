@@ -7,6 +7,7 @@ pub struct Logitech;
 const BATTERY_STATUS: u16 = 0x1000;
 const UNIFIED_BATTERY: u16 = 0x1004;
 const BATTERY_VOLTAGE: u16 = 0x1001;
+const ADC_MEASUREMENT: u16 = 0x1f20;
 const ADJUSTABLE_DPI: u16 = 0x2201;
 const EXTENDED_DPI: u16 = 0x2202;
 const ONBOARD_PROFILES: u16 = 0x8100;
@@ -324,6 +325,7 @@ impl<C: Channel> Session<C> {
             (UNIFIED_BATTERY, 1),
             (BATTERY_STATUS, 0),
             (BATTERY_VOLTAGE, 0),
+            (ADC_MEASUREMENT, 0),
         ] {
             if let Ok(Some(index)) = self.feature(id) {
                 if let Ok(payload) = self.request(index, function, &[]) {
@@ -1002,7 +1004,25 @@ fn decode_battery(feature: u16, data: &[u8]) -> Option<Battery> {
                 voltage_mv: Some(voltage), charging: Some(charging), approximate: true,
                 level: (data[2] & 0x20 != 0).then_some(BatteryLevel::Critical),
             })
-        },
+        }
+        ADC_MEASUREMENT => {
+            // 罗技 G533 / G535 / G733 / G935 / PRO X 等耳机通过 0x1F20 上报电池毫伏：
+            // flags bit0=耳机在线（0 表示关机/未连接），bit1=充电中。
+            if data[2] & 0x01 == 0 {
+                return None;
+            }
+            let voltage = u16::from_be_bytes([data[0], data[1]]);
+            let estimate = voltage_estimate(voltage)?;
+            let charging = data[2] & 0x02 != 0;
+            Some(Battery {
+                percent: None,
+                estimated_percent: (!charging).then_some(estimate),
+                voltage_mv: Some(voltage),
+                charging: Some(charging),
+                approximate: true,
+                level: None,
+            })
+        }
         _ => None,
     }
 }
@@ -1140,7 +1160,12 @@ impl DeviceBackend for Logitech {
         let mut targets = Vec::new();
         for interface in preferred_interfaces(interfaces) {
             if interface.vendor_id != 0x046d
-                || interface.usage_page < 0xff00
+                || !(interface.usage_page >= 0xff00
+                    || (interface.product_id == 0x0ac4
+                        && interface.usage_page == 0x000c
+                        && interface.usage == 0x0001
+                        && interface.output_len >= 20
+                        && interface.input_len >= 20))
                 || interface.output_len < 7
                 || interface.input_len < 7
             {
@@ -1205,7 +1230,13 @@ fn collection_group(interface: &HidInterface) -> String {
 fn preferred_interfaces(interfaces: &[HidInterface]) -> Vec<&HidInterface> {
     let mut groups = std::collections::BTreeMap::new();
     for interface in interfaces.iter().filter(|interface| interface.vendor_id == 0x046d
-        && interface.usage_page >= 0xff00 && interface.input_len >= 7 && interface.output_len >= 7
+        && (interface.usage_page >= 0xff00
+            || (interface.product_id == 0x0ac4
+                && interface.usage_page == 0x000c
+                && interface.usage == 0x0001
+                && interface.input_len >= 20
+                && interface.output_len >= 20))
+        && interface.input_len >= 7 && interface.output_len >= 7
         && !super::logitech_headset::management(interface)) {
         let rank = |interface: &HidInterface| (interface.input_len >= 20 && interface.output_len >= 20,
             interface.usage_page == 0xff00 && interface.usage == 2);
@@ -2473,6 +2504,7 @@ mod tests {
             data(1, 1, &[], &[0, 2, 0]),
             data(0, 0, &[0x10, 0], &[0]),
             data(0, 0, &[0x10, 1], &[0]),
+            data(0, 0, &[0x1f, 0x20], &[0]),
         ]);
         let mut session = Session::from_channel(channel, &target()).unwrap();
         let battery = session.battery().unwrap().unwrap();
@@ -2486,6 +2518,7 @@ mod tests {
         let (channel, steps) = channel(vec![
             ping(), data(0, 0, &[0x10, 4], &[0]), data(0, 0, &[0x10, 0], &[0]),
             data(0, 0, &[0x10, 1], &[3]), data(3, 0, &[], &[0x10, 0, 0]),
+            data(0, 0, &[0x1f, 0x20], &[0]),
         ]);
         let mut session = Session::from_channel(channel, &target()).unwrap();
         let battery = session.battery().unwrap().unwrap();
@@ -2565,6 +2598,13 @@ mod tests {
             assert_eq!(b.display_percent().unwrap().label(true), format!("≈{estimated}%"));
         }
         assert_eq!(decode_battery(BATTERY_VOLTAGE, &[0x10, 0, 0]).unwrap().display_percent().unwrap().label(true), "≈92%");
+        let adc_dis = decode_battery(ADC_MEASUREMENT, &[0x10, 0x00, 0x01]).unwrap();
+        assert_eq!(adc_dis.estimated_percent, Some(92));
+        assert_eq!(adc_dis.charging, Some(false));
+        let adc_chg = decode_battery(ADC_MEASUREMENT, &[0x10, 0x00, 0x03]).unwrap();
+        assert_eq!(adc_chg.estimated_percent, None);
+        assert_eq!(adc_chg.charging, Some(true));
+        assert_eq!(decode_battery(ADC_MEASUREMENT, &[0x10, 0x00, 0x00]), None);
     }
     #[test]
     fn voltage_estimates_are_bounded_and_never_used_while_charging() {

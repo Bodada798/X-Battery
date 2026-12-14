@@ -9,10 +9,21 @@ pub struct BatteryProtocol {
 
 pub fn battery_protocol(pid: u16) -> Option<BatteryProtocol> {
     let (name, charging_query) = match pid {
+        0x00b3 => ("Razer HyperPolling Wireless Dongle", true),
         0x00b4 => ("Razer Naga V2 HyperSpeed", false),
         0x00b9 => ("Razer Basilisk V3 X HyperSpeed", false),
+        0x00bf | 0x00f0 => ("Razer DeathAdder V4 Pro", true),
         0x00c5 => ("Razer DeathAdder V3 HyperSpeed", true),
+        0x00c8 => ("Razer Pro Click V2 Vertical Edition", true),
         0x00cd => ("Razer Basilisk V3 Pro 35K", true),
+        0x00d1 => ("Razer Pro Click V2", true),
+        0x00d4 => ("Razer Basilisk Mobile", true),
+        0x00d7 => ("Razer Basilisk V3 Pro 35K Phantom Green", true),
+        0x00db => ("Razer Cobra HyperSpeed", true),
+        0x00df => ("Razer Viper V3 Pro SE", true),
+        0x00e0 => ("Razer Orochi V2 (2026)", false),
+        0x00e3 => ("Razer Basilisk V4 Pro", true),
+        0x00e6 => ("Razer Viper V4 Pro", true),
         _ => return None,
     };
     Some(BatteryProtocol {
@@ -73,10 +84,29 @@ mod tests {
     fn battery_protocols_cover_only_reviewed_receivers_and_never_authorize_writes() {
         for pid in 0..=u16::MAX {
             let profile = battery_protocol(pid);
-            assert_eq!(profile.is_some(), matches!(pid, 0x00b4 | 0x00b9 | 0x00c5 | 0x00cd));
+            let expected = matches!(
+                pid,
+                0x00b3
+                    | 0x00b4
+                    | 0x00b9
+                    | 0x00bf
+                    | 0x00c5
+                    | 0x00c8
+                    | 0x00cd
+                    | 0x00d1
+                    | 0x00d4
+                    | 0x00d7
+                    | 0x00db
+                    | 0x00df
+                    | 0x00e0
+                    | 0x00e3
+                    | 0x00e6
+                    | 0x00f0
+            );
+            assert_eq!(profile.is_some(), expected);
             if let Some(profile) = profile {
                 assert_eq!(profile.transaction_id, 0x1f);
-                assert_eq!(profile.charging_query, matches!(pid, 0x00c5 | 0x00cd));
+                assert_eq!(profile.charging_query, !matches!(pid, 0x00b4 | 0x00b9 | 0x00e0));
                 assert!(for_product(pid).is_none());
             }
         }

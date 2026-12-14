@@ -781,6 +781,13 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
             drop(s);
             env.feedback_dialog.show(env.window, devices, dark, matches!(a, Act::FeedbackHistory));
         }
+        Act::RefreshDevices => {
+            env.signal.request_refresh();
+            env.say(crate::ui::feedback::text(
+                "正在重新扫描已连接设备…",
+                "Rescanning connected devices…",
+            ));
+        }
 
         Act::OpenStore => open_url(env, crate::store::PRODUCT_URL),
     }

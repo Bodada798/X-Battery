@@ -31,8 +31,8 @@ enum ProtoKind {
     DualShock4 { dongle: bool },
     /// 任天堂 Switch Pro / Joy-Con（被动监听 `0x30` 输入报告）。
     SwitchPro,
-    /// 北通鲲鹏 KP40D 2.4G：`02 15` → `02 15 <pct> .. <0x50|0x51>`。
-    BeitongKp40,
+    /// 北通鲲鹏系列 2.4G/有线手柄：`02 15`（明文/半字节混淆/双试）→ `02 15 <pct> 00 <0x5x>`。
+    BeitongKp40 { mode: u8 },
     /// CompX 17 字节标准 Report `0x08`：`08 04` + 校验和 → 百分比 + 充电 + 电压。
     CompX17Output,
     /// VAXEE / ZYGEN 无线鼠标：Feature `0E A5 0B 01 01` → byte 5 × 5%。
@@ -109,8 +109,9 @@ enum ProtoKind {
     RogPelta,
     /// Zebronics 无线鼠标：零写入 `GetFeature(0x06)` → `buf[5]` 电量。
     ZebronicsF6,
-    /// Jabra Link 380 / 390：GNP `05 04 00 <seq> 46 12 02`。
-    JabraGnp,
+    /// Jabra Link 380 / 390（addr=0x04）与 Evolve2 65 Flex / Evolve3 75 USB（addr=0x08）：
+    /// GNP `05 <addr> 00 <seq> 46 12 02`。
+    JabraGnp { addr: u8 },
     /// EPOS H3PRO Hybrid：107 字节 CRC8-EPOS 帧。
     EposH3Pro { wired: bool },
     /// JBL Quantum 810 / 910：零写入 `GetFeature(0x68)` 在线 + `GetFeature(0x49)` 电量。
@@ -139,6 +140,157 @@ enum ProtoKind {
     HpEngineer1,
     /// RAWM 无线鼠标（SA-MH01 / ES21 等）：JSON 电量流协议。
     RawmJson { wired: bool },
+    /// Logitech G325 LIGHTSPEED 无线耳机：`50 23 0B ... 07 0A` → `[12]=pct [13]==02`。
+    LogiG325,
+    /// 华为星跃鼠标 GT 竞技版（CD28S）：`05 20 00 1A 06` → `[8]=pct [9]=state`。
+    HuaweiCd28s,
+    /// Alienware AW610M 无线/有线鼠标：`00 C0 0A 00` → `C0 0A 04 ... [6]=chg [10]=pct`。
+    AlienwareAw610m,
+    /// AJAZZ AJ200 / 阿斯盾 AUSDOM 363C HECHI 鼠标家族：`0B 13 00` → `[18]=pct [17]=chg [20]=rx`。
+    AjazzHechi363c,
+    /// SKN Ultra-Link 8K / 京造 JZ M5 / VGN 蜻蜓 3 Turbo 系列：`B3 06` → `B4 06` 或 `B6 E2`。
+    SknUltraLink8k,
+    /// 狼蛛 AULA X5 / 昆仑 L5 鼠标：`0B D0` 链路检测 + `0B 81` 电量查询。
+    AulaX5Mouse,
+    /// 狼蛛 38A6 无线耳机家族（A7Pro / G7Pro V2 / A7Max / G7 V2 / G7Max / G7L）：`55 65 01`。
+    AulaHeadset55,
+    /// Royal Kludge MG6 Pro 鼠标：`00 01 01 02 01` → `[6]=pct [10]==01`。
+    RkMg6Mouse,
+    /// LEOBOG GM5 SE 鼠标：零写入被动监听 Report `0x09`（9B）。
+    LeobogGm5Se,
+    /// CHERRY XTRFY M50 Wireless 鼠标：`A0 02` → `A1 02 ... 02 25 <pct>`。
+    CherryM50,
+    /// ASUS ROG 无线键盘（Falchion / Azoth / Claymore II / Scope II 96）：`00 12 01` → `12 01`。
+    AsusRogKb { pct_off: usize },
+    /// 雷蛇 FF14 Report 0x02 无线/有线耳机（BlackShark V2 HS / V3 / V3 Pro / Barracuda X Chroma / Kraken V4）：
+    /// 先被动监听 200ms，无回包时发只读 `0x21` 查询 + XOR 校验。
+    RazerFf14Headset { domain: u8, xbox: bool },
+    /// 雷蛇 BlackShark V3 X HyperSpeed 耳机：FF82 Feature Report `0x07`（64B）+ XOR 校验。
+    RazerBsV3xFeature,
+    /// CHERRY 樱桃 FF1C:0092 键盘（K63W Pro / MX 2.0S / MX 3.0S / MX 8.2 / MX 8.3）。
+    CherryFf1cKb { variant: u8 },
+    /// Akko / AJAZZ AK992（FF1C:0092 Report `0x04`：`04 00 00 1A 06` 回退 `04 20 00 1A 06`）。
+    AkkoFf1c1a,
+    /// 西伯利亚 XIBERIA 36F9 无线耳机（FF90:0001 Report `0x55`：`55 65 01` 兼容 `55 65 00 00`）。
+    Xiberia55,
+    /// VGN 蜻蜓 F1 V2 Extreme / Falcon 3 Extreme 鼠标（FFA0:0002 `A0 02 25`，兼容 33B 与 64B 固件）。
+    VgnLdms,
+    /// SAVAGE SG5/SG6/SG7 Pro 鼠标（FF02:0001 65B：`00 8B ... 74` → `8B <pct>`）。
+    SavageSg,
+    /// IPI 雾（Bytech Mouse Uni，FF04:0001 Report `0x08`：`08 FD 00 FA` 门禁 + `08 02 ... F5`）。
+    BytechMouseUni,
+    /// 狼途 / 攻击鲨 X98 / 黑爵 AK820 Max Plus 键盘（FF02:0002 65B：`00 AA 55 CC 33 0E`）。
+    LangtuAa55,
+    /// EWEADN 372E Beiyin 2.4G 接收器家族（FF00:0001 Feature Report `0x03` 64B：`03 22 50 00 02 4F 81`）。
+    EweadnBeiyinFeature,
+    /// 机械师 MACHENIKE L7 Air 1K 鼠标（FF1C:0092：`04 AA 00 AA` 门禁 + `04 1C 00 1A 02`）。
+    MachenikeL7Air,
+    /// Keychron Nape Pro 有线/无线鼠标（FF60:0061 33B：`00 A7 31` → `A7 31 <pct> <chg>`）。
+    KeychronNapePro,
+    /// Raigor 1EA7 / 32C2 鼠标（FFB5:0001 Report `0xB5` 8B：先听 `B5 67` 心跳，无声查 `B5 05`）。
+    RaigorB5,
+    /// HS6219 无线鼠标（32C2:0027，FF0F:0001 16B Out / 32B In：`0E 20`）。
+    Hs6219,
+    /// 杜伽 DURGOD K330W 键盘（2F68:8041，FFC2:0002 65B 零写入被动监听 `83 07 E3`）。
+    DurgodK330w,
+    /// Bytech 916 有线键盘（VGN N75 V2 / 银雕 YD-Y95，FF02:0002 Feature Report `0x09` 520B）。
+    Bytech916Feature { has_charging: bool },
+    /// 索尼 INZONE Mouse-A（054C:0FAE 有线 / 0FAF 2.4G，65B Protocol A `00 A0 03/04/09`）。
+    SonyInzoneMouse { dongle: bool },
+    /// 罗技 Centurion 0x50 协议耳机（G522 LIGHTSPEED / PRO X 3 LIGHTSPEED，`50 23` 桥接 0x0104）。
+    LogiCenturion50,
+    /// 罗技 G735 / ASTRO A30 LIGHTSPEED（FF03:0001 Report `0xF2` 封装 HID++ 2.0 0x0104）。
+    LogiF2Headset,
+    /// HyperX Cloud Stinger Core / Cloud Core Wireless（FF00:0001 Feature `0xFF` 电压曲线）。
+    HyperxStingerCore { cloud_core: bool, hp_retry: bool },
+    /// ATK 星闪 EVISION 鼠标家族（X1 / F1 / A9 Ultimate NearLink，FFB2:0001 64B `rid seq 00 1A`）。
+    AtkNearlink { report_id: u8 },
+    /// ATK HFD 2.4G 键盘（ATK A98，FF60:0061 33B 无编号 `00 02 96 24`）。
+    AtkHfdKeyboard,
+    /// 小米无线鼠标 4 Pro（M001，2717:50FC，MI_02 FF03:0000 33B `00 00 16`）。
+    XiaomiMouseM001,
+    /// 达尔优 HS/TG 2.4G 与有线键鼠（A980 Pro / EK75 Pro，000C:0001 Feature 65B `rid slot 03 07 80`）。
+    DareuHsFeature { rid: u8, target_slot: u8 },
+    /// 北通宙斯 2（BTP-T9，20BC:5073/5075，FF00/00FF:0002 零写入被动监听 Report `0x04`）。
+    BetopT9Passive,
+    /// Ninjutso Sora V2 / Sora V2 8K（1915:AE11..AE16 / AE1C / AE8A / AE8C，FFA0:0001 Feature 5/4）。
+    NinjutsoLegacy { compact: bool },
+    /// 黑爵 AJ179 NLP 星闪接收器（7768:642E，MI_01 FFB2:0001 64B Report `0x06`）。
+    AjazzAj179Nlp,
+    /// 狼途 M8LED PRO / SXS W910（B6A4:40C1/4101，FF01:0001 Feature `0x06` 41B）。
+    LangtuM8Led { sxs_w910: bool },
+    /// 机械师 Machenike L7 Mix（248A:FF4C/FF4E，008C:0001 Feature `0x51`）。
+    MachenikeL7Mix { cable: bool },
+    /// Lunafury LUNA33 8K / TYPE33EVO / 由刃破荒零 8K（373E，Feature `0x00` 65B `00 00 00 02 02 00 83`）。
+    LunafuryXvi,
+    /// 达摩鲨 Darmoshark M3 / M3S / N3（248A:FF30，MI_01 008C:0001 Feature `51 0C 02` → Input `54 E3`）。
+    DarmosharkM3Telink,
+    /// iKBC W200 / W210（1A81:1202，MI_01 FF02:0002 零写入 `GetFeature(0x06, 8)`）。
+    Ikbc1a81,
+    /// iKF LinkCodec 耳机（38B1:3419/3412，FF00:0001 64B Out `0x02` / In `0x03`）。
+    IkfLinkCodec,
+    /// Akko / 御斧 Y98 / 达摩鲨 K7 Pro 2.4G（25A7:2420，MI_00 0001:0006 Feature `00 FD` + `00 FB`）。
+    AkkoYzw,
+    /// 寸渊影弑 DARKRIM SHADOW（3654:6901，MI_03 FF02:0002 65B `00 FE 00 10 ...` + CRC16）。
+    DarkrimShadow,
+    /// VGN ZHOU 周听 / Lomz Clear W C-Media Report `0x55`（`55 65 01` → `55 65 <pct>`）。
+    VgnZhou55,
+    /// 血手幽灵 Bloody R72 Pro Duo（1956:3064/3031，FF02:0001 Feature `00 8B ... 74` → Input `8B <pct>`）。
+    BloodyR72Direct,
+    /// VGN V98Pro V4 / GravaStar K98 PRO / LEOBOG Hi87 Pro / VGN V87Pro V2（FF60:0061 64B `09 87` 直连）。
+    VgnV4Direct,
+    /// PMO Aurora 80 / Wave75 / P75 / PMO 80 USB（36B0，FF60:0061 RDR `AA 10` + `AA 30` + `AA 11`）。
+    PmoRdrKeyboard,
+    /// 狼蛛 AULA V5Pro（0738:A0AF，MI_02 FF00:FF00 33B `00 0A AA FF DD ... 6F`）。
+    AulaV5Pro,
+    /// 戴灵 DaiLing G4（3654:4255，MI_03 FF02:0002 65B `00 55 65 01`）。
+    DailingG4,
+    /// SAVAGE TR50 耳机（36EB:1074，MI_03 008C:0001 64B `02 12 01 ... 71 12`）。
+    SavageTr50,
+    /// VGN Dragonfly King（372E:10AD，MI_02 FF10:0010 64B `20 11 00 28 01 00 01 00 08`）。
+    VgnKing,
+    /// AJAZZ 8K（997C:7003，MI_02 FF10:0010 65B `20 11 64 29 01 00 01 00 08`）。
+    Ajazz997c,
+    /// VGN Dragonfly F1 V2 SE+（391D:1A2E，MI_01 FF04:0001 21B `08 02 00 00 00 F5`）。
+    BytechUni21,
+    /// Scyrox V12L / V12M Ultra（395A:0004/000A，FF00:0002 64B `08 2E ... 36`）。
+    ScyroxV12,
+    /// MicLink AiMouse（248A:60AB，MI_02 FF91:0000 33B `0C 4D 04 61 4C` + `0C 4D 04 69 4C`）。
+    MicLinkAiMouse,
+    /// NUT108 2.4G SignalRGB（342D:E554，MI_02 FF60:0061 33B `00 28` 门禁 + `00 2E`）。
+    Nut108SignalRgb,
+    /// 迈从 MCHOSE K99 V3 有线（3837:2020，0001:0000 65B `00 55 05 00 38 38`）。
+    MchoseK99Usb,
+    /// 迈从 MCHOSE G75 V2 / G87 有线（3837:3016 / 41E4:2201，FF00:0001 Feature `0x06` 520B）。
+    MchoseFeat520 { is_g87: bool },
+    /// Ulu Games Reload（3554:FB35，MI_01 FF02:0002 17B `08 04 ... 49` 电压曲线）。
+    UluReload,
+    /// 漫步者 HECATE G3/G4/G5 Max 无线（`0xD0`）与有线（`0xE0`）耳机：`rid 35 BB 01 00`。
+    HecateMax { report_id: u8 },
+    /// 漫步者 HECATE GX03 Ultra TWS 耳机（35BB:A217，`0xD0 35 BB 01 00` → 左右耳掩码与电量）。
+    HecateGx03Tws,
+    /// 花再 Halo Space（2D99:E048，FF14:0001 64B Out `0x2E` / In `0x2F` EC 协议 + XOR 解密）。
+    EdifierHaloSpaceEc,
+    /// HyperX Cloud III / Cloud II Core Wireless（FF13:0001 62B `66 89` 电量 + `66 8A` 充电态）。
+    HyperxCloud3,
+    /// HyperX Cloud Flight S（0951:16EA）与 Cloud II Wireless Kingston（0951:1718，FF13:0001 `0x06`）。
+    HyperxFlightS { cloud2_kingston: bool },
+    /// 八位堂 8BitDo Ultimate 2 / Ultimate 3 D-Input 模式：零写入被动监听 `01/03/04` 报告。
+    EightBitDoDinput,
+    /// 八位堂 8BitDo Ultimate 2 2.4G 接收器（2DC8:310B，FF7A:0001 `81 04 00 01` 验 `0x6013` + 电量）。
+    EightBitDoUltimate2Dongle,
+    /// ATK Holtek 无线鼠标接收器（373B:10D8/10F0/10F1，FF10:0001 Feature `00 82` → Input `82`）。
+    AtkHoltekF0,
+    /// Astro A50 Gen 4 无线耳机（9886:002C，FF32:0074 64B `02 54` 链路门禁 + `02 7C` 电量）。
+    AstroA50Gen4,
+    /// 赛睿 Rival 650 Wireless（`0xAA`）与 Sensei Pro / Rival Pro（`0x92`）无线鼠标（FFC0:0001）。
+    SteelSeriesRivalMouse { cmd: u8 },
+    /// 雷柏 VT9 PRO Dual 8K（24AE:1221，FF0B:0104 零写入 `GetFeature(0x2A)`）。
+    RapooVt9Feature2A,
+    /// 雷柏 VT9 PRO / VT9 Air 被动电量通道（FF00:0002 / FF00:000E 零写入监听 `0xBB B0`）。
+    RapooVt9Passive,
+    /// 雷柏 V700DIY-98 长续航版键盘（24AE:1924/4824，FF00:0002/000E 零写入监听 `0xBD 01` / `0x07`）。
+    RapooV700Passive,
 }
 
 #[derive(Clone, Copy)]
@@ -466,11 +618,11 @@ const TABLE: &[ProtoEntry] = &[
         name: "Beitong KP40D",
         vid: 0x20bc,
         pid: 0x515c,
-        usage_page: 0x00ff,
+        usage_page: 0,
         usage: 0x0003,
-        mi: Some(1),
+        mi: None,
         family: DeviceFamily::Gamepad,
-        proto: ProtoKind::BeitongKp40,
+        proto: ProtoKind::BeitongKp40 { mode: 0 },
     },
     // ── 公模只读无线鼠标（VAXEE / 酷冷至尊）─────────
     // 注：VID=0x3554 / 0x373B 的 FF02:0002 17 字节 CompX 鼠标（如 Scyrox、EWEADN 8K 等）
@@ -1606,7 +1758,7 @@ const TABLE: &[ProtoEntry] = &[
         usage: 0x0001,
         mi: None,
         family: DeviceFamily::Headset,
-        proto: ProtoKind::JabraGnp,
+        proto: ProtoKind::JabraGnp { addr: 0x04 },
     },
     ProtoEntry {
         name: "Jabra Link 380",
@@ -1616,7 +1768,7 @@ const TABLE: &[ProtoEntry] = &[
         usage: 0x0001,
         mi: None,
         family: DeviceFamily::Headset,
-        proto: ProtoKind::JabraGnp,
+        proto: ProtoKind::JabraGnp { addr: 0x04 },
     },
     ProtoEntry {
         name: "Jabra Link 380",
@@ -1626,7 +1778,7 @@ const TABLE: &[ProtoEntry] = &[
         usage: 0x0001,
         mi: None,
         family: DeviceFamily::Headset,
-        proto: ProtoKind::JabraGnp,
+        proto: ProtoKind::JabraGnp { addr: 0x04 },
     },
     ProtoEntry {
         name: "Jabra Link 380",
@@ -1636,7 +1788,7 @@ const TABLE: &[ProtoEntry] = &[
         usage: 0x0001,
         mi: None,
         family: DeviceFamily::Headset,
-        proto: ProtoKind::JabraGnp,
+        proto: ProtoKind::JabraGnp { addr: 0x04 },
     },
     ProtoEntry {
         name: "Jabra Link 380",
@@ -1646,17 +1798,17 @@ const TABLE: &[ProtoEntry] = &[
         usage: 0x0001,
         mi: None,
         family: DeviceFamily::Headset,
-        proto: ProtoKind::JabraGnp,
+        proto: ProtoKind::JabraGnp { addr: 0x04 },
     },
     ProtoEntry {
         name: "Jabra Link 390",
         vid: 0x0b0e,
         pid: 0x2e57,
         usage_page: 0xff00,
-        usage: 0x0001,
+        usage: 0x0005,
         mi: None,
         family: DeviceFamily::Headset,
-        proto: ProtoKind::JabraGnp,
+        proto: ProtoKind::JabraGnp { addr: 0x04 },
     },
     ProtoEntry {
         name: "EPOS H3PRO Hybrid",
@@ -2059,6 +2211,471 @@ const TABLE: &[ProtoEntry] = &[
         family: DeviceFamily::Mouse,
         proto: ProtoKind::RawmJson { wired: true },
     },
+    // ── Logitech G325 LIGHTSPEED（046D:0B21，Centurion 64B）──
+    ProtoEntry {
+        name: "Logitech G325 LIGHTSPEED",
+        vid: 0x046d,
+        pid: 0x0b21,
+        usage_page: 0xffa0,
+        usage: 0x0001,
+        mi: None,
+        family: DeviceFamily::Headset,
+        proto: ProtoKind::LogiG325,
+    },
+    // ── 华为星跃鼠标 GT 竞技版（CD28S，12D1:10DB）──
+    ProtoEntry {
+        name: "华为星跃鼠标 GT 竞技版（CD28S）",
+        vid: 0x12d1,
+        pid: 0x10db,
+        usage_page: 0xffb3,
+        usage: 0x0001,
+        mi: Some(1),
+        family: DeviceFamily::Mouse,
+        proto: ProtoKind::HuaweiCd28s,
+    },
+    // ── 外星人 Alienware AW610M（0461:4EC0 / 4E9D）──
+    ProtoEntry {
+        name: "Alienware AW610M",
+        vid: 0x0461,
+        pid: 0x4ec0,
+        usage_page: 0xff00,
+        usage: 0x0001,
+        mi: Some(2),
+        family: DeviceFamily::Mouse,
+        proto: ProtoKind::AlienwareAw610m,
+    },
+    ProtoEntry {
+        name: "Alienware AW610M",
+        vid: 0x0461,
+        pid: 0x4e9d,
+        usage_page: 0xff00,
+        usage: 0x0001,
+        mi: Some(2),
+        family: DeviceFamily::Mouse,
+        proto: ProtoKind::AlienwareAw610m,
+    },
+    // ── 黑爵 AJAZZ AJ200 / 阿斯盾 AUSDOM M05–M06 & G02–G04 鼠标家族（363C，FFA0:0002）──
+    ProtoEntry { name: "AUSDOM M06 Pro", vid: 0x363c, pid: 0xea00, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM M06 Pro", vid: 0x363c, pid: 0xea01, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM M05 Pro", vid: 0x363c, pid: 0xea03, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200", vid: 0x363c, pid: 0xed00, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200", vid: 0x363c, pid: 0xed05, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200", vid: 0x363c, pid: 0xed08, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200", vid: 0x363c, pid: 0xed0a, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200", vid: 0x363c, pid: 0xed0c, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200P", vid: 0x363c, pid: 0xed1c, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200", vid: 0x363c, pid: 0xed1e, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200", vid: 0x363c, pid: 0xed26, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200", vid: 0x363c, pid: 0xfc08, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200", vid: 0x363c, pid: 0xfc0a, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200", vid: 0x363c, pid: 0xfc0c, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200P", vid: 0x363c, pid: 0xfc1c, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200", vid: 0x363c, pid: 0xfc1e, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AJAZZ AJ200", vid: 0x363c, pid: 0xfc26, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G03 SE", vid: 0x363c, pid: 0xfd01, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G03 SE", vid: 0x363c, pid: 0xfd02, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G03 GT", vid: 0x363c, pid: 0xfd05, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G03 GT", vid: 0x363c, pid: 0xfd06, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G02", vid: 0x363c, pid: 0xfd07, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G02", vid: 0x363c, pid: 0xfd08, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G02 Max", vid: 0x363c, pid: 0xfd09, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G02 Max", vid: 0x363c, pid: 0xfd0a, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G04 AIR Nearlink", vid: 0x363c, pid: 0xff92, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G04 AIR", vid: 0x363c, pid: 0xff93, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G03 AIR", vid: 0x363c, pid: 0xff94, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G03 AIR", vid: 0x363c, pid: 0xff95, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G03 Pro", vid: 0x363c, pid: 0xff98, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G03 Pro", vid: 0x363c, pid: 0xff99, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G04 Pro", vid: 0x363c, pid: 0xff9a, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G04 Pro", vid: 0x363c, pid: 0xff9b, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G04 Ultra", vid: 0x363c, pid: 0xff9c, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G04 Ultra", vid: 0x363c, pid: 0xff9d, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G03 Ultra", vid: 0x363c, pid: 0xff9e, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "AUSDOM G03 Ultra", vid: 0x363c, pid: 0xff9f, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    // ── SKN Ultra-Link 8K / 京造 JZ M5 / VGN 蜻蜓 3 Turbo & F1 V5 系列（FFC1:0001）──
+    ProtoEntry { name: "SKN Ultra-Link 8K", vid: 0x362d, pid: 0xd028, usage_page: 0xffc1, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "京造 JZ M5", vid: 0x362d, pid: 0xd107, usage_page: 0xffc1, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN Dragonfly 3 Turbo", vid: 0x391d, pid: 0x1023, usage_page: 0xffc1, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN Dragonfly 3 Turbo+", vid: 0x391d, pid: 0x1024, usage_page: 0xffc1, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN Dragonfly F1 V5 Turbo", vid: 0x391d, pid: 0x1025, usage_page: 0xffc1, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN Dragonfly F1 V5 Turbo+", vid: 0x391d, pid: 0x1026, usage_page: 0xffc1, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN Dragonfly 3 MINI Turbo", vid: 0x391d, pid: 0x103c, usage_page: 0xffc1, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN Dragonfly 3 MINI Turbo+", vid: 0x391d, pid: 0x103d, usage_page: 0xffc1, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN Dragonfly F1 V5 Air Turbo", vid: 0x391d, pid: 0x1042, usage_page: 0xffc1, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN Dragonfly F1 V5 Air Turbo+", vid: 0x391d, pid: 0x1043, usage_page: 0xffc1, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN Dragonfly 3 RT+", vid: 0x391d, pid: 0x1045, usage_page: 0xffc1, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    // ── 狼蛛 AULA X5 / 昆仑 L5 鼠标（38A6:28FD 由 aula_l9 后端独占，此处不重复认领）──
+    ProtoEntry { name: "AULA X5", vid: 0x38a6, pid: 0x28f9, usage_page: 0xffa8, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AulaX5Mouse },
+    ProtoEntry { name: "狼蛛昆仑 L5 / L5 Ultra", vid: 0x38a6, pid: 0x2f1a, usage_page: 0xffa8, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AulaX5Mouse },
+    // ── 狼蛛 38A6 无线耳机家族（FF90:0001 Report 0x55）──
+    ProtoEntry { name: "AULA A7Pro", vid: 0x38a6, pid: 0x0001, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::AulaHeadset55 },
+    ProtoEntry { name: "AULA G7Pro V2 / A7Max", vid: 0x38a6, pid: 0x001a, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::AulaHeadset55 },
+    ProtoEntry { name: "AULA G7 V2", vid: 0x38a6, pid: 0x0025, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::AulaHeadset55 },
+    ProtoEntry { name: "AULA G7Max", vid: 0x38a6, pid: 0x0027, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::AulaHeadset55 },
+    ProtoEntry { name: "AULA G7L", vid: 0x38a6, pid: 0x0029, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::AulaHeadset55 },
+    // ── Royal Kludge MG6 Pro 鼠标（2E3C）──
+    ProtoEntry { name: "Royal Kludge MG6 Pro", vid: 0x2e3c, pid: 0x00a5, usage_page: 0xfff2, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RkMg6Mouse },
+    ProtoEntry { name: "Royal Kludge MG6 Pro", vid: 0x2e3c, pid: 0x00e5, usage_page: 0xfff2, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RkMg6Mouse },
+    ProtoEntry { name: "Royal Kludge MG6 Pro", vid: 0x2e3c, pid: 0x00a6, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RkMg6Mouse },
+    ProtoEntry { name: "Royal Kludge MG6 Pro", vid: 0x2e3c, pid: 0x00e6, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RkMg6Mouse },
+    // ── LEOBOG GM5 SE 鼠标（248A:5B4A，零写入被动监听）──
+    ProtoEntry { name: "LEOBOG GM5 SE", vid: 0x248a, pid: 0x5b4a, usage_page: 0xff05, usage: 0x0001, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::LeobogGm5Se },
+    // ── CHERRY XTRFY M50 Wireless 鼠标（046A:01D3）──
+    ProtoEntry { name: "CHERRY XTRFY M50 Wireless", vid: 0x046a, pid: 0x01d3, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CherryM50 },
+    // ── ASUS ROG 无线键盘（避开 src/devices.rs 与 rog_keyboard 独占型号，仅收录其余 6 款）──
+    ProtoEntry { name: "ROG Falchion", vid: 0x0b05, pid: 0x193c, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::AsusRogKb { pct_off: 10 } },
+    ProtoEntry { name: "ROG Falchion", vid: 0x0b05, pid: 0x193e, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::AsusRogKb { pct_off: 10 } },
+    ProtoEntry { name: "ROG Falchion RX Low Profile", vid: 0x0b05, pid: 0x1b04, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::AsusRogKb { pct_off: 10 } },
+    ProtoEntry { name: "ROG Claymore II", vid: 0x0b05, pid: 0x196b, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::AsusRogKb { pct_off: 5 } },
+    ProtoEntry { name: "ROG Strix Scope II 96 RX Wireless", vid: 0x0b05, pid: 0x1b78, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::AsusRogKb { pct_off: 5 } },
+    ProtoEntry { name: "ROG Strix Scope RX TKL Wireless", vid: 0x0b05, pid: 0x1a07, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::AsusRogKb { pct_off: 5 } },
+    // ── 雷蛇 FF14 / FF82 无线与有线耳机家族（1532:056C 由 razer_kraken 独占，057A 已在上方登记）──
+    ProtoEntry { name: "Razer Barracuda X Chroma", vid: 0x1532, pid: 0x0574, usage_page: 0xff14, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RazerFf14Headset { domain: 0x80, xbox: false } },
+    ProtoEntry { name: "Razer BlackShark V2 HyperSpeed", vid: 0x1532, pid: 0x056e, usage_page: 0xff14, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RazerFf14Headset { domain: 0x00, xbox: false } },
+    ProtoEntry { name: "Razer Kraken V4", vid: 0x1532, pid: 0x056b, usage_page: 0xff14, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RazerFf14Headset { domain: 0x00, xbox: false } },
+    ProtoEntry { name: "Razer Kraken V4 Pro", vid: 0x1532, pid: 0x0567, usage_page: 0xff14, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RazerFf14Headset { domain: 0x00, xbox: false } },
+    ProtoEntry { name: "Razer BlackShark V3 Pro", vid: 0x1532, pid: 0x0576, usage_page: 0xff14, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RazerFf14Headset { domain: 0x80, xbox: false } },
+    ProtoEntry { name: "Razer BlackShark V3", vid: 0x1532, pid: 0x0579, usage_page: 0xff14, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RazerFf14Headset { domain: 0x80, xbox: false } },
+    ProtoEntry { name: "Razer BlackShark V3 Pro PS", vid: 0x1532, pid: 0x101b, usage_page: 0xff14, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RazerFf14Headset { domain: 0x80, xbox: false } },
+    ProtoEntry { name: "Razer BlackShark V3 Pro 2.4G Receiver", vid: 0x1532, pid: 0x0577, usage_page: 0xff14, usage: 0x0001, mi: Some(5), family: DeviceFamily::Headset, proto: ProtoKind::RazerFf14Headset { domain: 0x80, xbox: false } },
+    ProtoEntry { name: "Razer BlackShark V3 Pro Xbox 2.4G Receiver", vid: 0x1532, pid: 0x0a55, usage_page: 0xff14, usage: 0x0001, mi: Some(5), family: DeviceFamily::Headset, proto: ProtoKind::RazerFf14Headset { domain: 0x80, xbox: true } },
+    ProtoEntry { name: "Razer BlackShark V3 X HyperSpeed", vid: 0x1532, pid: 0x057d, usage_page: 0xff82, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RazerBsV3xFeature },
+    ProtoEntry { name: "Razer BlackShark V3 X HyperSpeed", vid: 0x1532, pid: 0x057c, usage_page: 0xff82, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RazerBsV3xFeature },
+    // ── CHERRY 樱桃无线键盘家族（01E0/01DE/01E4/01E2 由 cherry 后端独占）──
+    ProtoEntry { name: "CHERRY XTRFY K63W Pro", vid: 0x046a, pid: 0x0144, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::CherryFf1cKb { variant: 0 } },
+    ProtoEntry { name: "CHERRY MX 2.0S Wireless", vid: 0x046a, pid: 0x01ac, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::CherryFf1cKb { variant: 1 } },
+    ProtoEntry { name: "CHERRY MX 3.0S Wireless", vid: 0x046a, pid: 0x00ea, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::CherryFf1cKb { variant: 2 } },
+    ProtoEntry { name: "CHERRY MX 3.0S Wireless", vid: 0x046a, pid: 0x00e3, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::CherryFf1cKb { variant: 2 } },
+    ProtoEntry { name: "CHERRY MX 8.2 Xaga", vid: 0x046a, pid: 0x01c3, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::CherryFf1cKb { variant: 2 } },
+    ProtoEntry { name: "CHERRY MX 3.0S Pokemon", vid: 0x046a, pid: 0x01cf, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::CherryFf1cKb { variant: 2 } },
+    ProtoEntry { name: "CHERRY MX 8.3", vid: 0x046a, pid: 0x01da, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::CherryFf1cKb { variant: 2 } },
+    ProtoEntry { name: "CHERRY MX 8.3", vid: 0x046a, pid: 0x01db, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::CherryFf1cKb { variant: 2 } },
+    // ── Akko / AJAZZ AK992（FF1C:0092 Report 0x04）──
+    ProtoEntry { name: "Akko V9 MAX", vid: 0x38ee, pid: 0x0024, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AkkoFf1c1a },
+    ProtoEntry { name: "Akko / Wobkey 2.4G", vid: 0x38ee, pid: 0x000f, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::AkkoFf1c1a },
+    ProtoEntry { name: "AJAZZ AK992", vid: 0x320f, pid: 0x50c3, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::AkkoFf1c1a },
+    // ── 西伯利亚 XIBERIA 无线耳机家族（36F9:F002 由 xiberia 后端独占）──
+    ProtoEntry { name: "XIBERIA Wireless Headset", vid: 0x36f9, pid: 0xc001, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::Xiberia55 },
+    ProtoEntry { name: "XIBERIA T7", vid: 0x36f9, pid: 0xf008, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::Xiberia55 },
+    ProtoEntry { name: "XIBERIA K03S", vid: 0x36f9, pid: 0xf016, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::Xiberia55 },
+    ProtoEntry { name: "XIBERIA T10", vid: 0x36f9, pid: 0xf001, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::Xiberia55 },
+    ProtoEntry { name: "XIBERIA S21GS", vid: 0x36f9, pid: 0xf039, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::Xiberia55 },
+    ProtoEntry { name: "XIBERIA K03S", vid: 0x36f9, pid: 0xc009, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::Xiberia55 },
+    // ── VGN 蜻蜓 F1 V2 Extreme / Falcon 3 Extreme 系列（FFA0:0002，33B/64B 双兼容）──
+    ProtoEntry { name: "VGN Dragonfly F1 V2 Extreme", vid: 0x391d, pid: 0x101b, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::VgnLdms },
+    ProtoEntry { name: "VGN Dragonfly F1 V2 Extreme", vid: 0x391d, pid: 0x1a18, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::VgnLdms },
+    ProtoEntry { name: "VGN Falcon 3 Extreme", vid: 0x391d, pid: 0x102e, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::VgnLdms },
+    ProtoEntry { name: "VGN Falcon 3 Extreme", vid: 0x391d, pid: 0x1a2a, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::VgnLdms },
+    ProtoEntry { name: "VGN Falcon 3 Extreme+", vid: 0x391d, pid: 0x1037, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::VgnLdms },
+    ProtoEntry { name: "VGN Falcon 3 Extreme+", vid: 0x391d, pid: 0x1a29, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::VgnLdms },
+    // ── SAVAGE SG5 / SG6 / SG7 Pro 鼠标家族（38C4）──
+    ProtoEntry { name: "SAVAGE SG5/SG6/SG7 Pro", vid: 0x38c4, pid: 0xc795, usage_page: 0xff02, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SavageSg },
+    ProtoEntry { name: "SAVAGE SG5 Pro", vid: 0x38c4, pid: 0xc746, usage_page: 0xff02, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SavageSg },
+    ProtoEntry { name: "SAVAGE SG6 Pro", vid: 0x38c4, pid: 0xc747, usage_page: 0xff02, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SavageSg },
+    ProtoEntry { name: "SAVAGE SG7 Pro", vid: 0x38c4, pid: 0xc748, usage_page: 0xff02, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SavageSg },
+    ProtoEntry { name: "SAVAGE SG5 Ultra Dock", vid: 0x38c4, pid: 0xc750, usage_page: 0xff02, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::SavageSg },
+    // ── IPI 雾（Bytech Mouse Uni，372E:10F9 / 10F8）──
+    ProtoEntry { name: "IPI 雾", vid: 0x372e, pid: 0x10f9, usage_page: 0xff04, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::BytechMouseUni },
+    ProtoEntry { name: "IPI 雾", vid: 0x372e, pid: 0x10f8, usage_page: 0xff04, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::BytechMouseUni },
+    // ── 攻击鲨 X98 / 黑爵 AK820 Max Plus / 狼途 T75（1A2C:8FFF 由 langtu 后端独占）──
+    ProtoEntry { name: "Attack Shark X98", vid: 0x1a2c, pid: 0xa034, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::LangtuAa55 },
+    ProtoEntry { name: "AJAZZ AK820 Max Plus", vid: 0x1a2c, pid: 0xa036, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::LangtuAa55 },
+    ProtoEntry { name: "LANGTU T75", vid: 0x1a2c, pid: 0xa071, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::LangtuAa55 },
+    // ── EWEADN 372E Beiyin 2.4G 接收器家族（372E:1026 由 eweadn_s9pro 后端独占）──
+    ProtoEntry { name: "EWEADN 2.4G 鼠标", vid: 0x372e, pid: 0x1027, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "EWEADN 2.4G 鼠标", vid: 0x372e, pid: 0x1029, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "EWEADN 2.4G 鼠标", vid: 0x372e, pid: 0x103d, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "EWEADN 2.4G 鼠标", vid: 0x372e, pid: 0x105e, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "EWEADN 2.4G 鼠标", vid: 0x372e, pid: 0x106e, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "EWEADN 2.4G 鼠标", vid: 0x372e, pid: 0x107b, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "EWEADN 2.4G 鼠标", vid: 0x372e, pid: 0x107c, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "EWEADN 2.4G 鼠标", vid: 0x372e, pid: 0x108a, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "EWEADN 2.4G 鼠标", vid: 0x372e, pid: 0x108d, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    // ── 融源 F7 校验和键盘扩展（避开 ndiy_n1 5045 与 gearhub 4026/402d）──
+    ProtoEntry { name: "AJAZZ AK870", vid: 0x3151, pid: 0x4011, usage_page: 0xffff, usage: 0x0002, mi: Some(2), family: DeviceFamily::Keyboard, proto: ProtoKind::RongYuanF7 },
+    ProtoEntry { name: "CAROTMAS Mars68", vid: 0x3151, pid: 0x502b, usage_page: 0xffff, usage: 0x0002, mi: Some(2), family: DeviceFamily::Keyboard, proto: ProtoKind::RongYuanF7 },
+    ProtoEntry { name: "ZAP68", vid: 0x3151, pid: 0x502f, usage_page: 0xffff, usage: 0x0002, mi: Some(2), family: DeviceFamily::Keyboard, proto: ProtoKind::RongYuanF7 },
+    ProtoEntry { name: "MonsGeek M2 V5 HE", vid: 0x3151, pid: 0x5038, usage_page: 0xffff, usage: 0x0002, mi: Some(2), family: DeviceFamily::Keyboard, proto: ProtoKind::RongYuanF7 },
+    ProtoEntry { name: "VGN Neon75 Air", vid: 0x391d, pid: 0x2a05, usage_page: 0xffff, usage: 0x0002, mi: Some(2), family: DeviceFamily::Keyboard, proto: ProtoKind::RongYuanF7 },
+    ProtoEntry { name: "VGN Neon75 Turbo", vid: 0x391d, pid: 0x2a07, usage_page: 0xffff, usage: 0x0002, mi: Some(2), family: DeviceFamily::Keyboard, proto: ProtoKind::RongYuanF7 },
+    ProtoEntry { name: "VGN Neon75 Extreme", vid: 0x3151, pid: 0x5055, usage_page: 0xffff, usage: 0x0002, mi: Some(2), family: DeviceFamily::Keyboard, proto: ProtoKind::RongYuanF7 },
+    // ── 其他高装机量单品（机械师 L7 Air / Keychron Nape Pro / Raigor / HS6219 / 杜伽 K330W / Bytech 916 / Sony Gold·Platinum）──
+    ProtoEntry { name: "MACHENIKE L7 Air 1K", vid: 0x320f, pid: 0x226f, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::MachenikeL7Air },
+    ProtoEntry { name: "Keychron Nape Pro", vid: 0x3434, pid: 0x0440, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::KeychronNapePro },
+    ProtoEntry { name: "2.4G 无线鼠标（1EA7）", vid: 0x1ea7, pid: 0x0066, usage_page: 0xffb5, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RaigorB5 },
+    ProtoEntry { name: "2.4G 无线鼠标（32C2）", vid: 0x32c2, pid: 0x0066, usage_page: 0xffb5, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RaigorB5 },
+    ProtoEntry { name: "2.4G 无线鼠标（HS6219）", vid: 0x32c2, pid: 0x0027, usage_page: 0xff0f, usage: 0x0001, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::Hs6219 },
+    ProtoEntry { name: "DURGOD K330W", vid: 0x2f68, pid: 0x8041, usage_page: 0xffc2, usage: 0x0002, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::DurgodK330w },
+    ProtoEntry { name: "VGN N75 V2", vid: 0x391d, pid: 0x2003, usage_page: 0xff02, usage: 0x0002, mi: Some(1), family: DeviceFamily::Keyboard, proto: ProtoKind::Bytech916Feature { has_charging: true } },
+    ProtoEntry { name: "银雕 YD-Y95", vid: 0x258a, pid: 0x019d, usage_page: 0xff02, usage: 0x0002, mi: Some(1), family: DeviceFamily::Keyboard, proto: ProtoKind::Bytech916Feature { has_charging: false } },
+    ProtoEntry { name: "Sony Wireless Stereo Headset (Gold)", vid: 0x12ba, pid: 0x0035, usage_page: 0xff01, usage: 0x0020, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::SonyPulse3D },
+    ProtoEntry { name: "Sony Platinum Wireless Headset", vid: 0x12ba, pid: 0x0050, usage_page: 0xff01, usage: 0x0020, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::SonyPulse3D },
+    // ── 第三批上游适配：复用既有协议模板（Audeze Maxwell 2 / ROG 无线耳机 / 赛睿 Nova Pro Omni / Jabra / 机械师 L8 Max / ATK HECHI / VGN KC2 / CHERRY / C-Media 55）──
+    ProtoEntry { name: "Audeze Maxwell 2", vid: 0x3329, pid: 0x4b29, usage_page: 0xff13, usage: 0x0001, mi: Some(5), family: DeviceFamily::Headset, proto: ProtoKind::AudezeMaxwell },
+    ProtoEntry { name: "Audeze Maxwell 2 (Xbox)", vid: 0x3329, pid: 0x4b28, usage_page: 0xff13, usage: 0x0001, mi: Some(5), family: DeviceFamily::Headset, proto: ProtoKind::AudezeMaxwell },
+    ProtoEntry { name: "Audeze Maxwell 2 ANC", vid: 0x3329, pid: 0x4ba9, usage_page: 0xff13, usage: 0x0001, mi: Some(5), family: DeviceFamily::Headset, proto: ProtoKind::AudezeMaxwell },
+    ProtoEntry { name: "ASUS ROG Delta II", vid: 0x0b05, pid: 0x1afa, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RogPelta },
+    ProtoEntry { name: "ASUS ROG Delta II KJP", vid: 0x0b05, pid: 0x1d41, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RogPelta },
+    ProtoEntry { name: "ASUS ROG Pelta (USB)", vid: 0x0b05, pid: 0x1b82, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RogPelta },
+    ProtoEntry { name: "ASUS ROG Cetra SpeedNova", vid: 0x0b05, pid: 0x1ad3, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::RogPelta },
+    ProtoEntry { name: "SteelSeries Arctis Nova Pro Omni", vid: 0x1038, pid: 0x2290, usage_page: 0xffc0, usage: 0x0001, mi: Some(3), family: DeviceFamily::Headset, proto: ProtoKind::SteelSeriesNovaElite },
+    ProtoEntry { name: "Jabra Link 390", vid: 0x0b0e, pid: 0x2e50, usage_page: 0xff00, usage: 0x0005, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JabraGnp { addr: 0x04 } },
+    ProtoEntry { name: "Jabra Link 390", vid: 0x0b0e, pid: 0x2e51, usage_page: 0xff00, usage: 0x0005, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JabraGnp { addr: 0x04 } },
+    ProtoEntry { name: "Jabra Link 390", vid: 0x0b0e, pid: 0x2e56, usage_page: 0xff00, usage: 0x0005, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JabraGnp { addr: 0x04 } },
+    ProtoEntry { name: "Jabra Evolve2 65 Flex", vid: 0x0b0e, pid: 0x2517, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JabraGnp { addr: 0x08 } },
+    ProtoEntry { name: "Jabra Evolve2 65 Flex", vid: 0x0b0e, pid: 0x2518, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JabraGnp { addr: 0x08 } },
+    ProtoEntry { name: "Jabra Evolve2 65 Flex", vid: 0x0b0e, pid: 0x2519, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JabraGnp { addr: 0x08 } },
+    ProtoEntry { name: "Jabra Evolve3 75", vid: 0x0b0e, pid: 0x2546, usage_page: 0xff00, usage: 0x0005, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JabraGnp { addr: 0x08 } },
+    ProtoEntry { name: "Jabra Evolve3 75", vid: 0x0b0e, pid: 0x2547, usage_page: 0xff00, usage: 0x0005, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JabraGnp { addr: 0x08 } },
+    ProtoEntry { name: "Jabra Evolve3 75", vid: 0x0b0e, pid: 0x2548, usage_page: 0xff00, usage: 0x0005, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JabraGnp { addr: 0x08 } },
+    ProtoEntry { name: "MACHENIKE L8 Max (USB)", vid: 0x369b, pid: 0x0043, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::MachenikeIton { prefer_50: true } },
+    ProtoEntry { name: "MACHENIKE L8 Max", vid: 0x369b, pid: 0x0044, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::MachenikeIton { prefer_50: true } },
+    ProtoEntry { name: "ATK A9 PRO MAX 8K", vid: 0x373b, pid: 0x1196, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "ATK HECHI 1K Mouse", vid: 0x373b, pid: 0x1148, usage_page: 0xffa0, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AjazzHechi363c },
+    ProtoEntry { name: "VGN 蜻蜓 3 Turbo", vid: 0x391d, pid: 0x1a20, usage_page: 0xffc1, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN 蜻蜓 3 Turbo+", vid: 0x391d, pid: 0x1a21, usage_page: 0xffc1, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN 蜻蜓 F1 V5 Turbo", vid: 0x391d, pid: 0x1a22, usage_page: 0xffc1, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN 蜻蜓 F1 V5 Turbo+", vid: 0x391d, pid: 0x1a23, usage_page: 0xffc1, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN 蜻蜓 3 MINI Turbo", vid: 0x391d, pid: 0x1a35, usage_page: 0xffc1, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN 蜻蜓 3 MINI Turbo+", vid: 0x391d, pid: 0x1a36, usage_page: 0xffc1, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN 蜻蜓 F1 V5 Air Turbo", vid: 0x391d, pid: 0x1a3b, usage_page: 0xffc1, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN 蜻蜓 F1 V5 Air Turbo+", vid: 0x391d, pid: 0x1a3c, usage_page: 0xffc1, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN 蜻蜓 3 RT+", vid: 0x391d, pid: 0x1a3e, usage_page: 0xffc1, usage: 0x0001, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::SknUltraLink8k },
+    ProtoEntry { name: "VGN 蜻蜓 F1 V2 Pro+", vid: 0x391d, pid: 0x1a37, usage_page: 0xff04, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::BytechMouseUni },
+    ProtoEntry { name: "iKF-V11 Max", vid: 0x0d8c, pid: 0x0334, usage_page: 0xff02, usage: 0x0002, mi: Some(3), family: DeviceFamily::Headset, proto: ProtoKind::AulaHeadset55 },
+    ProtoEntry { name: "TAIDU THS326", vid: 0x0d8c, pid: 0x035b, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::AulaHeadset55 },
+    ProtoEntry { name: "CHERRY MX 8.2 TKL Wireless", vid: 0x046a, pid: 0x00ec, usage_page: 0xff1c, usage: 0x0092, mi: Some(0), family: DeviceFamily::Keyboard, proto: ProtoKind::CherryFf1cKb { variant: 3 } },
+    ProtoEntry { name: "CHERRY PIXIU98", vid: 0x046a, pid: 0x01e8, usage_page: 0xff1c, usage: 0x0092, mi: Some(1), family: DeviceFamily::Keyboard, proto: ProtoKind::CherryFf1cKb { variant: 3 } },
+    // ── 第三批上游适配：索尼 INZONE Mouse-A / 罗技 Centurion 0x50 & F2 / HyperX Stinger Core ──
+    ProtoEntry { name: "Sony INZONE Mouse-A (USB)", vid: 0x054c, pid: 0x0fae, usage_page: 0xff00, usage: 0x0001, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::SonyInzoneMouse { dongle: false } },
+    ProtoEntry { name: "Sony INZONE Mouse-A", vid: 0x054c, pid: 0x0faf, usage_page: 0xff90, usage: 0xff00, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::SonyInzoneMouse { dongle: true } },
+    ProtoEntry { name: "Logitech G522 LIGHTSPEED", vid: 0x046d, pid: 0x0b18, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::LogiCenturion50 },
+    ProtoEntry { name: "Logitech PRO X 3 LIGHTSPEED", vid: 0x046d, pid: 0x0b45, usage_page: 0xffa0, usage: 0x0001, mi: Some(3), family: DeviceFamily::Headset, proto: ProtoKind::LogiCenturion50 },
+    ProtoEntry { name: "Logitech G735", vid: 0x046d, pid: 0x0ad8, usage_page: 0xff03, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::LogiF2Headset },
+    ProtoEntry { name: "ASTRO A30", vid: 0x9886, pid: 0x0062, usage_page: 0xff03, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::LogiF2Headset },
+    ProtoEntry { name: "HyperX Cloud Stinger Core Wireless DTS", vid: 0x03f0, pid: 0x0a8e, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxStingerCore { cloud_core: false, hp_retry: true } },
+    ProtoEntry { name: "HyperX Cloud Stinger Core Wireless DTS", vid: 0x03f0, pid: 0x0a93, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxStingerCore { cloud_core: false, hp_retry: true } },
+    ProtoEntry { name: "HyperX Cloud Stinger Core Wireless", vid: 0x03f0, pid: 0x0b93, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxStingerCore { cloud_core: false, hp_retry: true } },
+    ProtoEntry { name: "HyperX Cloud Stinger Core Wireless DTS", vid: 0x0951, pid: 0x170b, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxStingerCore { cloud_core: false, hp_retry: false } },
+    ProtoEntry { name: "HyperX Cloud Stinger Core Wireless", vid: 0x0951, pid: 0x1713, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxStingerCore { cloud_core: false, hp_retry: true } },
+    ProtoEntry { name: "HyperX Cloud Core Wireless", vid: 0x0951, pid: 0x173f, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxStingerCore { cloud_core: true, hp_retry: false } },
+    ProtoEntry { name: "HyperX Cloud Core Wireless", vid: 0x0951, pid: 0x1740, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxStingerCore { cloud_core: true, hp_retry: false } },
+    // ── 第三批上游适配：ATK 星闪 & HFD / 小米 4 Pro / 达尔优 HS / 北通宙斯 2 / Ninjutso Sora V2 ──
+    ProtoEntry { name: "ATK X1 NearLink", vid: 0x373b, pid: 0x108c, usage_page: 0xffb2, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AtkNearlink { report_id: 0x05 } },
+    ProtoEntry { name: "ATK F1 NearLink", vid: 0x373b, pid: 0x1179, usage_page: 0xffb2, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AtkNearlink { report_id: 0x05 } },
+    ProtoEntry { name: "ATK X1 NearLink (USB)", vid: 0x373b, pid: 0x108b, usage_page: 0xffb2, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AtkNearlink { report_id: 0x04 } },
+    ProtoEntry { name: "ATK F1 NearLink (USB)", vid: 0x373b, pid: 0x1156, usage_page: 0xffb2, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AtkNearlink { report_id: 0x04 } },
+    ProtoEntry { name: "ATK A9 Ultimate NearLink (USB)", vid: 0x373b, pid: 0x11b5, usage_page: 0xffb2, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AtkNearlink { report_id: 0x04 } },
+    ProtoEntry { name: "ATK A98", vid: 0x373b, pid: 0x114e, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::AtkHfdKeyboard },
+    ProtoEntry { name: "Xiaomi 无线鼠标 4 Pro", vid: 0x2717, pid: 0x50fc, usage_page: 0xff03, usage: 0x0000, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::XiaomiMouseM001 },
+    ProtoEntry { name: "Dareu A980 Pro", vid: 0x260d, pid: 0x1131, usage_page: 0x000c, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::DareuHsFeature { rid: 0x0a, target_slot: 0x10 } },
+    ProtoEntry { name: "Dareu A980 Pro (USB)", vid: 0x260d, pid: 0x1148, usage_page: 0x000c, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::DareuHsFeature { rid: 0x0a, target_slot: 0x00 } },
+    ProtoEntry { name: "Dareu 2.4G Keyboard", vid: 0x260d, pid: 0x0037, usage_page: 0x000c, usage: 0x0001, mi: Some(3), family: DeviceFamily::Keyboard, proto: ProtoKind::DareuHsFeature { rid: 0x00, target_slot: 0x10 } },
+    ProtoEntry { name: "Dareu EK75 Pro", vid: 0x260d, pid: 0x0042, usage_page: 0x000c, usage: 0x0001, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::DareuHsFeature { rid: 0x0a, target_slot: 0x10 } },
+    ProtoEntry { name: "北通宙斯 2 (BTP-T9)", vid: 0x20bc, pid: 0x5073, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BetopT9Passive },
+    ProtoEntry { name: "北通宙斯 2 (BTP-T9)", vid: 0x20bc, pid: 0x5073, usage_page: 0x00ff, usage: 0x0002, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BetopT9Passive },
+    ProtoEntry { name: "北通宙斯 2 (BTP-T9)", vid: 0x20bc, pid: 0x5075, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BetopT9Passive },
+    ProtoEntry { name: "北通宙斯 2 (BTP-T9)", vid: 0x20bc, pid: 0x5075, usage_page: 0x00ff, usage: 0x0002, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BetopT9Passive },
+    ProtoEntry { name: "Ninjutso Sora V2", vid: 0x1915, pid: 0xae1c, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
+    ProtoEntry { name: "Ninjutso Sora V2", vid: 0x1915, pid: 0xae11, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
+    ProtoEntry { name: "Ninjutso Sora V2", vid: 0x1915, pid: 0xae12, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
+    ProtoEntry { name: "Ninjutso Sora V2", vid: 0x1915, pid: 0xae13, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
+    ProtoEntry { name: "Ninjutso Sora V2", vid: 0x1915, pid: 0xae14, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
+    ProtoEntry { name: "Ninjutso Sora V2", vid: 0x1915, pid: 0xae15, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
+    ProtoEntry { name: "Ninjutso Sora V2", vid: 0x1915, pid: 0xae16, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
+    ProtoEntry { name: "Ninjutso Sora V2 8K", vid: 0x1915, pid: 0xae8a, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: true } },
+    ProtoEntry { name: "Ninjutso Sora V2 8K", vid: 0x1915, pid: 0xae8c, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: true } },
+    // ── 第三批上游适配：黑爵 AJ179 NLP / 狼途 M8LED / 机械师 L7 Mix / Lunafury / 达摩鲨 M3 / iKBC / iKF / Akko YZW / DARKRIM / VGN 周听 / 血手幽灵 R72 ──
+    ProtoEntry { name: "AJAZZ AJ179 NLP (NearLink)", vid: 0x7768, pid: 0x642e, usage_page: 0xffb2, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::AjazzAj179Nlp },
+    ProtoEntry { name: "狼途 M8LED PRO", vid: 0xb6a4, pid: 0x40c1, usage_page: 0xff01, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LangtuM8Led { sxs_w910: false } },
+    ProtoEntry { name: "SXS W910", vid: 0xb6a4, pid: 0x4101, usage_page: 0xff01, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LangtuM8Led { sxs_w910: true } },
+    ProtoEntry { name: "Machenike L7 Mix", vid: 0x248a, pid: 0xff4c, usage_page: 0x008c, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::MachenikeL7Mix { cable: false } },
+    ProtoEntry { name: "Machenike L7 Mix (USB)", vid: 0x248a, pid: 0xff4e, usage_page: 0x008c, usage: 0x0001, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::MachenikeL7Mix { cable: true } },
+    ProtoEntry { name: "Lunafury LUNA33 8K", vid: 0x373e, pid: 0x0033, usage_page: 0xffff, usage: 0x0000, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LunafuryXvi },
+    ProtoEntry { name: "Lunafury TYPE33EVO", vid: 0x373e, pid: 0x0084, usage_page: 0xffff, usage: 0x0000, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LunafuryXvi },
+    ProtoEntry { name: "由刃 破荒零 PONG ZERO 8K", vid: 0x373e, pid: 0x0086, usage_page: 0xffff, usage: 0x0000, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LunafuryXvi },
+    ProtoEntry { name: "Darmoshark 2.4G Mouse", vid: 0x248a, pid: 0xff30, usage_page: 0x008c, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::DarmosharkM3Telink },
+    ProtoEntry { name: "iKBC W200 / W210", vid: 0x1a81, pid: 0x1202, usage_page: 0xff02, usage: 0x0002, mi: Some(1), family: DeviceFamily::Keyboard, proto: ProtoKind::Ikbc1a81 },
+    ProtoEntry { name: "iKF-V11 Pro 2.0", vid: 0x38b1, pid: 0x3419, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::IkfLinkCodec },
+    ProtoEntry { name: "iKF Wireless Headset", vid: 0x38b1, pid: 0x3412, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::IkfLinkCodec },
+    ProtoEntry { name: "Akko / 御斧 Y98 / 达摩鲨 K7 Pro", vid: 0x25a7, pid: 0x2420, usage_page: 0x0001, usage: 0x0006, mi: Some(0), family: DeviceFamily::Keyboard, proto: ProtoKind::AkkoYzw },
+    ProtoEntry { name: "DARKRIM SHADOW", vid: 0x3654, pid: 0x6901, usage_page: 0xff02, usage: 0x0002, mi: Some(3), family: DeviceFamily::Headset, proto: ProtoKind::DarkrimShadow },
+    ProtoEntry { name: "VGN ZHOU", vid: 0x372e, pid: 0x10bb, usage_page: 0x000c, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::VgnZhou55 },
+    ProtoEntry { name: "Lomz Clear W", vid: 0x2b0d, pid: 0x0168, usage_page: 0xffff, usage: 0x0000, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::VgnZhou55 },
+    ProtoEntry { name: "血手幽灵 R72 Pro Duo（充电基站）", vid: 0x1956, pid: 0x3064, usage_page: 0xff02, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::BloodyR72Direct },
+    ProtoEntry { name: "血手幽灵 R72 Pro Duo", vid: 0x1956, pid: 0x3031, usage_page: 0xff02, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::BloodyR72Direct },
+    // ── 第三批上游适配：VGN V4 直连 / PMO USB / 定向单品协议 ──
+    ProtoEntry { name: "VGN V98Pro V4 (USB)", vid: 0x391d, pid: 0x200b, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::VgnV4Direct },
+    ProtoEntry { name: "VGN V98Pro V4 (USB)", vid: 0x391d, pid: 0x200c, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::VgnV4Direct },
+    ProtoEntry { name: "VGN V98Pro V4 TIMI (USB)", vid: 0x391d, pid: 0x201c, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::VgnV4Direct },
+    ProtoEntry { name: "VGN V87Pro V2", vid: 0x391d, pid: 0x2a06, usage_page: 0xff60, usage: 0x0061, mi: Some(3), family: DeviceFamily::Keyboard, proto: ProtoKind::VgnV4Direct },
+    ProtoEntry { name: "GravaStar Mercury K98 PRO", vid: 0x372e, pid: 0x10fe, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::VgnV4Direct },
+    ProtoEntry { name: "LEOBOG Hi87 Pro / EWEADN X98 Pro", vid: 0x258a, pid: 0x02d7, usage_page: 0xff60, usage: 0x0061, mi: Some(3), family: DeviceFamily::Keyboard, proto: ProtoKind::VgnV4Direct },
+    ProtoEntry { name: "PMO Aurora 80", vid: 0x36b0, pid: 0x3004, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::PmoRdrKeyboard },
+    ProtoEntry { name: "PMO Wave75", vid: 0x36b0, pid: 0x3009, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::PmoRdrKeyboard },
+    ProtoEntry { name: "PMO 80", vid: 0x36b0, pid: 0x3012, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::PmoRdrKeyboard },
+    ProtoEntry { name: "PMO P75", vid: 0x36b0, pid: 0x302b, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::PmoRdrKeyboard },
+    ProtoEntry { name: "AULA V5Pro", vid: 0x0738, pid: 0xa0af, usage_page: 0xff00, usage: 0xff00, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::AulaV5Pro },
+    ProtoEntry { name: "DaiLing G4", vid: 0x3654, pid: 0x4255, usage_page: 0xff02, usage: 0x0002, mi: Some(3), family: DeviceFamily::Headset, proto: ProtoKind::DailingG4 },
+    ProtoEntry { name: "SAVAGE TR50", vid: 0x36eb, pid: 0x1074, usage_page: 0x008c, usage: 0x0001, mi: Some(3), family: DeviceFamily::Headset, proto: ProtoKind::SavageTr50 },
+    ProtoEntry { name: "VGN Dragonfly King", vid: 0x372e, pid: 0x10ad, usage_page: 0xff10, usage: 0x0010, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::VgnKing },
+    ProtoEntry { name: "AJAZZ 8K", vid: 0x997c, pid: 0x7003, usage_page: 0xff10, usage: 0x0010, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::Ajazz997c },
+    ProtoEntry { name: "VGN 蜻蜓 F1 V2 SE+", vid: 0x391d, pid: 0x1a2e, usage_page: 0xff04, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::BytechUni21 },
+    ProtoEntry { name: "Scyrox V12L", vid: 0x395a, pid: 0x0004, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::ScyroxV12 },
+    ProtoEntry { name: "Scyrox V12M Ultra", vid: 0x395a, pid: 0x000a, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::ScyroxV12 },
+    ProtoEntry { name: "MicLink AiMouse", vid: 0x248a, pid: 0x60ab, usage_page: 0xff91, usage: 0x0000, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::MicLinkAiMouse },
+    ProtoEntry { name: "NUT108 2.4G", vid: 0x342d, pid: 0xe554, usage_page: 0xff60, usage: 0x0061, mi: Some(2), family: DeviceFamily::Keyboard, proto: ProtoKind::Nut108SignalRgb },
+    ProtoEntry { name: "MCHOSE K99 V3 (USB)", vid: 0x3837, pid: 0x2020, usage_page: 0x0001, usage: 0x0000, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::MchoseK99Usb },
+    ProtoEntry { name: "MCHOSE G75 V2 (USB)", vid: 0x3837, pid: 0x3016, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::MchoseFeat520 { is_g87: false } },
+    ProtoEntry { name: "MCHOSE G87 (USB)", vid: 0x41e4, pid: 0x2201, usage_page: 0xff00, usage: 0x0001, mi: Some(1), family: DeviceFamily::Keyboard, proto: ProtoKind::MchoseFeat520 { is_g87: true } },
+    ProtoEntry { name: "Ulu Games Reload", vid: 0x3554, pid: 0xfb35, usage_page: 0xff02, usage: 0x0002, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::UluReload },
+    // ── 第四批：北通鲲鹏全系 / 瓦尔基里 / CompX / 漫步者 / HyperX / 八位堂 / ROG OMNI / ATK Holtek / Astro / 赛睿 / 雷柏 ──
+    // 北通鲲鹏 20 / 40 / 70C（明文 mode=0，混淆 mode=1，双试 mode=2；跳过需 XInput 门禁的 511C/5191）
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x5125, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 2 } },
+    ProtoEntry { name: "BETOP Kunpeng 20", vid: 0x20bc, pid: 0x5126, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x5127, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 2 } },
+    ProtoEntry { name: "BETOP Kunpeng 20", vid: 0x20bc, pid: 0x5128, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x512f, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x5130, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x5133, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x5134, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x5145, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x5146, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x5149, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x514a, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x5150, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x5151, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x5152, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x5153, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x5154, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x5155, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x5158, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x5159, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x515b, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x515d, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x515e, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x515f, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x5160, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x5163, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x5164, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x5165, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x5166, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x5169, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20bc, pid: 0x516a, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x516d, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x516e, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x516f, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20bc, pid: 0x5170, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 70C", vid: 0x20bc, pid: 0x5174, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x5125, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 2 } },
+    ProtoEntry { name: "BETOP Kunpeng 20", vid: 0x20dd, pid: 0x5126, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x5127, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 2 } },
+    ProtoEntry { name: "BETOP Kunpeng 20", vid: 0x20dd, pid: 0x5128, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x512f, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x5130, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x5133, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x5134, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x5145, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x5146, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x5149, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x514a, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x5150, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x5151, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x5152, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x5153, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x5154, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x5155, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x5158, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x5159, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x515b, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x515c, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x515d, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x515e, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x515f, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x5160, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x5163, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x5164, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x5165, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x5166, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x5169, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Kunpeng 40", vid: 0x20dd, pid: 0x516a, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 1 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x516d, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x516e, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x516f, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    ProtoEntry { name: "BETOP Gamepad", vid: 0x20dd, pid: 0x5170, usage_page: 0, usage: 0x0003, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::BeitongKp40 { mode: 0 } },
+    // 瓦尔基里 Valkyrie VK 无线鼠标（FF00/FF06:0001 Feature 03，与既有 usage=0x0002 RongYuanF7 零冲突）
+    ProtoEntry { name: "Valkyrie M1 PRO", vid: 0x374a, pid: 0xa301, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "Valkyrie M1 PRO", vid: 0x374a, pid: 0xa302, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "Valkyrie M2", vid: 0x374a, pid: 0xa304, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "Valkyrie M2", vid: 0x374a, pid: 0xa305, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "Valkyrie M2 Pro", vid: 0x374a, pid: 0xa307, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "Valkyrie M2 Pro", vid: 0x374a, pid: 0xa308, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "Valkyrie M3", vid: 0x374a, pid: 0xa312, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "Valkyrie M3", vid: 0x374a, pid: 0xa313, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "Valkyrie M3 PRO", vid: 0x374a, pid: 0xa315, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "Valkyrie M3 PRO", vid: 0x374a, pid: 0xa316, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "Valkyrie M5 PRO", vid: 0x374a, pid: 0xa324, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "Valkyrie M5 PRO", vid: 0x374a, pid: 0xa325, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    ProtoEntry { name: "Valkyrie M5 PRO", vid: 0x374a, pid: 0xa327, usage_page: 0xffff, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::EweadnBeiyinFeature },
+    // Pulsar / VGN CompX 17B 鼠标（FF02:0002 Report 0x08，避开 compx.rs 专属 3554/373B）
+    ProtoEntry { name: "Pulsar X2 CrazyLight Mini (USB)", vid: 0x3710, pid: 0x3414, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CompX17Output },
+    ProtoEntry { name: "Pulsar X2 CrazyLight Mini", vid: 0x3710, pid: 0x5406, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CompX17Output },
+    ProtoEntry { name: "Pulsar Link 8K Dongle", vid: 0x3710, pid: 0x5501, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CompX17Output },
+    ProtoEntry { name: "VGN Dragonfly 3 Master (USB)", vid: 0x391d, pid: 0x1005, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CompX17Output },
+    ProtoEntry { name: "VGN Dragonfly F2 MasterGT", vid: 0x391d, pid: 0x102d, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CompX17Output },
+    ProtoEntry { name: "VGN Dragonfly 3 MINI SE+", vid: 0x391d, pid: 0x1039, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CompX17Output },
+    ProtoEntry { name: "VGN Dragonfly 3 Master", vid: 0x391d, pid: 0x1a05, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CompX17Output },
+    ProtoEntry { name: "VGN Dragonfly 3 MasterGT", vid: 0x391d, pid: 0x1a1a, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CompX17Output },
+    ProtoEntry { name: "VGN Dragonfly Y2 V2 MasterGT", vid: 0x391d, pid: 0x1a2f, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CompX17Output },
+    ProtoEntry { name: "VGN Dragonfly F2 Turbo", vid: 0x391d, pid: 0x1a30, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CompX17Output },
+    ProtoEntry { name: "VGN Dragonfly F2 Turbo+", vid: 0x391d, pid: 0x1a31, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CompX17Output },
+    ProtoEntry { name: "VGN Dragonfly F1 V2 SE+", vid: 0x391d, pid: 0x1a32, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::CompX17Output },
+    // 漫步者 HECATE G3/G4/G5 Max 无线与有线耳机 + GX03 Ultra TWS + 花再 Halo Space
+    ProtoEntry { name: "HECATE G5 Max", vid: 0x35bb, pid: 0xa00b, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HecateMax { report_id: 0xd0 } },
+    ProtoEntry { name: "HECATE G3 Max", vid: 0x35bb, pid: 0xa226, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HecateMax { report_id: 0xd0 } },
+    ProtoEntry { name: "HECATE G5 Max 底座版", vid: 0x35bb, pid: 0xa228, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HecateMax { report_id: 0xd0 } },
+    ProtoEntry { name: "HECATE G3 Max 底座版", vid: 0x35bb, pid: 0xa22b, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HecateMax { report_id: 0xd0 } },
+    ProtoEntry { name: "HECATE G4 Max 底座版", vid: 0x35bb, pid: 0xa22d, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HecateMax { report_id: 0xd0 } },
+    ProtoEntry { name: "HECATE G5 Max V2", vid: 0x35bb, pid: 0xa23f, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HecateMax { report_id: 0xd0 } },
+    ProtoEntry { name: "HECATE G5 Max (USB)", vid: 0x35bb, pid: 0xa211, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HecateMax { report_id: 0xe0 } },
+    ProtoEntry { name: "HECATE G5 Max 底座版 (USB)", vid: 0x35bb, pid: 0xa229, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HecateMax { report_id: 0xe0 } },
+    ProtoEntry { name: "HECATE G4 Max 底座版 (USB)", vid: 0x35bb, pid: 0xa22c, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HecateMax { report_id: 0xe0 } },
+    ProtoEntry { name: "HECATE G5 Max V2 (USB)", vid: 0x35bb, pid: 0xa23e, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HecateMax { report_id: 0xe0 } },
+    ProtoEntry { name: "HECATE GX03 Ultra", vid: 0x35bb, pid: 0xa217, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HecateGx03Tws },
+    ProtoEntry { name: "花再 Halo Space", vid: 0x2d99, pid: 0xe048, usage_page: 0xff14, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::EdifierHaloSpaceEc },
+    // HyperX Cloud III / Cloud II Core Wireless & Cloud Flight S / Cloud II Wireless (Kingston)
+    ProtoEntry { name: "HyperX Cloud III Wireless", vid: 0x03f0, pid: 0x05b7, usage_page: 0xff13, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxCloud3 },
+    ProtoEntry { name: "HyperX Cloud III Wireless", vid: 0x03f0, pid: 0x0c9d, usage_page: 0xff13, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxCloud3 },
+    ProtoEntry { name: "HyperX Cloud III Wireless", vid: 0x03f0, pid: 0x0fcc, usage_page: 0xff13, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxCloud3 },
+    ProtoEntry { name: "HyperX Cloud II Core Wireless", vid: 0x03f0, pid: 0x069f, usage_page: 0xff13, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxCloud3 },
+    ProtoEntry { name: "HyperX Cloud II Core Wireless", vid: 0x03f0, pid: 0x0795, usage_page: 0xff13, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxCloud3 },
+    ProtoEntry { name: "HyperX Cloud II Core Wireless", vid: 0x03f0, pid: 0x0995, usage_page: 0xff13, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxCloud3 },
+    ProtoEntry { name: "HyperX Cloud Flight S", vid: 0x0951, pid: 0x16ea, usage_page: 0xff13, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxFlightS { cloud2_kingston: false } },
+    ProtoEntry { name: "HyperX Cloud II Wireless (Kingston)", vid: 0x0951, pid: 0x1718, usage_page: 0xff13, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::HyperxFlightS { cloud2_kingston: true } },
+    // 八位堂 8BitDo Ultimate 2 / Ultimate 3（避开 eightbitdo.rs 专属 2DC8:6009）
+    ProtoEntry { name: "8BitDo Ultimate 2 Wireless", vid: 0x2dc8, pid: 0x6012, usage_page: 0x0001, usage: 0, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::EightBitDoDinput },
+    ProtoEntry { name: "8BitDo Ultimate 2 Bluetooth", vid: 0x2dc8, pid: 0x6011, usage_page: 0x0001, usage: 0, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::EightBitDoDinput },
+    ProtoEntry { name: "8BitDo Ultimate 3", vid: 0x2dc8, pid: 0x202f, usage_page: 0x0001, usage: 0, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::EightBitDoDinput },
+    ProtoEntry { name: "8BitDo Ultimate 2 (2.4G)", vid: 0x2dc8, pid: 0x310b, usage_page: 0xff7a, usage: 0x0001, mi: None, family: DeviceFamily::Gamepad, proto: ProtoKind::EightBitDoUltimate2Dongle },
+    // ATK Holtek 无线鼠标接收器（避开 atk_holtek.rs 专属 373B:1178）
+    ProtoEntry { name: "ATK X1", vid: 0x373b, pid: 0x10d8, usage_page: 0xff10, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AtkHoltekF0 },
+    ProtoEntry { name: "ATK Holtek 1K Receiver", vid: 0x373b, pid: 0x10f0, usage_page: 0xff10, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AtkHoltekF0 },
+    ProtoEntry { name: "ATK Holtek 8K Receiver", vid: 0x373b, pid: 0x10f1, usage_page: 0xff10, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AtkHoltekF0 },
+    // Astro A50 Gen 4 & 赛睿 Rival 650 / Sensei Pro
+    ProtoEntry { name: "Astro A50 Gen 4", vid: 0x9886, pid: 0x002c, usage_page: 0xff32, usage: 0x0074, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::AstroA50Gen4 },
+    ProtoEntry { name: "SteelSeries Rival 650 Wireless", vid: 0x1038, pid: 0x1726, usage_page: 0xffc0, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::SteelSeriesRivalMouse { cmd: 0xaa } },
+    ProtoEntry { name: "SteelSeries Rival 650 Wireless", vid: 0x1038, pid: 0x172b, usage_page: 0xffc0, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::SteelSeriesRivalMouse { cmd: 0xaa } },
+    ProtoEntry { name: "SteelSeries Sensei Pro / Rival Pro", vid: 0x1038, pid: 0x1880, usage_page: 0xffc0, usage: 0x0001, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::SteelSeriesRivalMouse { cmd: 0x92 } },
+    // 雷柏 VT9 PRO / Air（零写入只读）& V700DIY-98 长续航版键盘（避开 rapoo_vt3pro / rapoo_legacy 既有 PID）
+    ProtoEntry { name: "Rapoo VT9 PRO Dual 8K", vid: 0x24ae, pid: 0x1221, usage_page: 0xff0b, usage: 0x0104, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Feature2A },
+    ProtoEntry { name: "Rapoo VT9 PRO Dual 8K", vid: 0x24ae, pid: 0x1221, usage_page: 0xff00, usage: 0x000e, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
+    ProtoEntry { name: "Rapoo VT9 Air", vid: 0x24ae, pid: 0x1200, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
+    ProtoEntry { name: "Rapoo VT9 PRO", vid: 0x24ae, pid: 0x1211, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
+    ProtoEntry { name: "Rapoo Wireless Mouse", vid: 0x24ae, pid: 0x1214, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
+    ProtoEntry { name: "Rapoo VT9 PRO", vid: 0x24ae, pid: 0x1601, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
+    ProtoEntry { name: "Rapoo VT9 PRO (USB)", vid: 0x24ae, pid: 0x4405, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
+    ProtoEntry { name: "Rapoo V700DIY-98 长续航版", vid: 0x24ae, pid: 0x1924, usage_page: 0xff00, usage: 0, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::RapooV700Passive },
+    ProtoEntry { name: "Rapoo V700DIY-98 长续航版 (USB)", vid: 0x24ae, pid: 0x4824, usage_page: 0xff00, usage: 0, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::RapooV700Passive },
 ];
 
 fn path_has_mi(path: &str, expected: u8) -> bool {
@@ -2068,6 +2685,12 @@ fn path_has_mi(path: &str, expected: u8) -> bool {
         .split('#')
         .nth(1)
         .is_some_and(|hw| hw.split('&').any(|part| part == needle))
+}
+
+fn reserved_by_rog(i: &HidInterface) -> bool {
+    i.vendor_id == crate::hid::VID_ASUS
+        && (crate::devices::find(i.product_id).is_some()
+            || crate::devices::find_dongle(i.product_id).is_some())
 }
 
 fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
@@ -2080,7 +2703,11 @@ fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
         ProtoKind::NordicMouse { .. } => i.output_len >= 64 && i.input_len >= 12,
         ProtoKind::DualShock4 { .. } => i.input_len == 64 || i.input_len >= 78,
         ProtoKind::SwitchPro => i.input_len >= 49,
-        ProtoKind::BeitongKp40 => i.output_len >= 64 && i.input_len >= 5,
+        ProtoKind::BeitongKp40 { .. } => {
+            matches!(i.usage_page, 0x00ff | 0xff00)
+                && (5..=64).contains(&i.output_len)
+                && (5..=64).contains(&i.input_len)
+        }
         ProtoKind::CompX17Output => {
             i.output_len == 17
                 && i.input_len == 17
@@ -2125,7 +2752,7 @@ fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
         ProtoKind::RedragonM690 => i.feature_len >= 8,
         ProtoKind::RogPelta => i.output_len == 64 && i.input_len == 64,
         ProtoKind::ZebronicsF6 => i.feature_len >= 6,
-        ProtoKind::JabraGnp => i.output_len >= 64 && i.input_len >= 9,
+        ProtoKind::JabraGnp { .. } => i.output_len >= 64 && i.input_len >= 9,
         ProtoKind::EposH3Pro { .. } => i.output_len >= 107 && i.input_len >= 19,
         ProtoKind::JblFeature => i.feature_len >= 2,
         ProtoKind::JieliTlv => i.output_len >= 64 && i.input_len >= 14,
@@ -2141,10 +2768,166 @@ fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
         ProtoKind::CherryMw5500 => i.input_len == 65 && i.output_len == 65 && i.feature_len == 9,
         ProtoKind::HpEngineer1 => i.input_len == 8 && i.output_len == 8 && i.feature_len == 0,
         ProtoKind::RawmJson { .. } => i.output_len >= 64 && i.input_len >= 64,
+        ProtoKind::LogiG325
+        | ProtoKind::HuaweiCd28s
+        | ProtoKind::AjazzHechi363c
+        | ProtoKind::SknUltraLink8k
+        | ProtoKind::AulaX5Mouse
+        | ProtoKind::CherryM50 => i.output_len == 64 && i.input_len == 64,
+        ProtoKind::AulaHeadset55 => {
+            i.output_len == 64
+                && i.input_len == 64
+                && (!(i.vendor_id == 0x0d8c && i.product_id == 0x0334)
+                    || i.product.trim().eq_ignore_ascii_case("ikf-v11 max"))
+        }
+        ProtoKind::AlienwareAw610m | ProtoKind::RkMg6Mouse => {
+            i.output_len == 65 && i.input_len == 65
+        }
+        ProtoKind::LeobogGm5Se => i.input_len == 9,
+        ProtoKind::AsusRogKb { .. } | ProtoKind::SavageSg | ProtoKind::LangtuAa55 => {
+            i.output_len == 65 && i.input_len == 65
+        }
+        ProtoKind::RazerFf14Headset { .. }
+        | ProtoKind::CherryFf1cKb { .. }
+        | ProtoKind::AkkoFf1c1a
+        | ProtoKind::Xiberia55
+        | ProtoKind::BytechMouseUni
+        | ProtoKind::MachenikeL7Air => i.output_len == 64 && i.input_len == 64,
+        ProtoKind::RazerBsV3xFeature => i.feature_len == 64,
+        ProtoKind::EweadnBeiyinFeature => {
+            i.feature_len == 64
+                && (i.vendor_id != 0x374a || matches!(i.usage_page, 0xff00 | 0xff06))
+        }
+        ProtoKind::VgnLdms => {
+            (i.output_len == 33 && i.input_len == 33) || (i.output_len == 64 && i.input_len == 64)
+        }
+        ProtoKind::KeychronNapePro => i.output_len == 33 && i.input_len == 33,
+        ProtoKind::RaigorB5 => i.output_len == 8 && i.input_len == 8,
+        ProtoKind::Hs6219 => i.output_len == 16 && i.input_len == 32,
+        ProtoKind::DurgodK330w => i.input_len == 65,
+        ProtoKind::Bytech916Feature { .. } => i.feature_len == 520,
+        ProtoKind::SonyInzoneMouse { .. }
+        | ProtoKind::DarkrimShadow
+        | ProtoKind::DailingG4
+        | ProtoKind::Ajazz997c
+        | ProtoKind::MchoseK99Usb => i.output_len == 65 && i.input_len == 65,
+        ProtoKind::LogiCenturion50
+        | ProtoKind::AtkNearlink { .. }
+        | ProtoKind::AjazzAj179Nlp
+        | ProtoKind::IkfLinkCodec
+        | ProtoKind::SavageTr50
+        | ProtoKind::VgnKing
+        | ProtoKind::ScyroxV12 => i.output_len == 64 && i.input_len == 64,
+        ProtoKind::LogiF2Headset => {
+            i.output_len == i.input_len && (24..=512).contains(&i.output_len)
+        }
+        ProtoKind::HyperxStingerCore { .. } => (32..=128).contains(&i.feature_len),
+        ProtoKind::AtkHfdKeyboard | ProtoKind::XiaomiMouseM001 => {
+            i.output_len == 33 && i.input_len == 33
+        }
+        ProtoKind::DareuHsFeature { .. } | ProtoKind::AkkoYzw => i.feature_len == 65,
+        ProtoKind::BetopT9Passive => (2..=512).contains(&i.input_len),
+        ProtoKind::NinjutsoLegacy { compact } => {
+            let expected_len = if compact { 74 } else { 704 };
+            let expected_name = if compact { "Ninjutso Sora V2 8K" } else { "Ninjutso Sora V2" };
+            i.feature_len == expected_len && i.product.trim() == expected_name
+        }
+        ProtoKind::LangtuM8Led { .. } => i.feature_len == 41,
+        ProtoKind::MachenikeL7Mix { .. } => {
+            (21..=65).contains(&i.feature_len)
+                && i.product.to_ascii_lowercase().contains("l7 mix")
+        }
+        ProtoKind::LunafuryXvi => {
+            matches!(
+                (i.usage_page, i.usage),
+                (0xffa0, 0x0001) | (0xffff, 0x0000) | (0xffff, 0x0001)
+            ) && i.feature_len == 65
+        }
+        ProtoKind::DarmosharkM3Telink => {
+            i.input_len == 33
+                && i.feature_len >= 21
+                && i.product.trim().eq_ignore_ascii_case("rf dongle")
+        }
+        ProtoKind::Ikbc1a81 => i.input_len == 0 && i.output_len == 0 && i.feature_len == 8,
+        ProtoKind::VgnZhou55 => {
+            i.output_len == 64
+                && (3..=64).contains(&i.input_len)
+                && (i.vendor_id != 0x2b0d
+                    || (matches!(i.usage_page, 0xff22 | 0xff82 | 0xff90)
+                        && i.product.trim().eq_ignore_ascii_case("lomz clear w")))
+        }
+        ProtoKind::BloodyR72Direct => i.feature_len == 9 && i.input_len >= 8,
+        ProtoKind::VgnV4Direct => {
+            i.output_len == 64
+                && i.input_len == 64
+                && (!(i.vendor_id == 0x258a && i.product_id == 0x02d7)
+                    || matches!(i.product.trim(), "LB Hi87 Pro" | "X98 Wireless 8K Dongle"))
+        }
+        ProtoKind::PmoRdrKeyboard => {
+            (i.output_len == 33 && i.input_len == 33) || (i.output_len == 65 && i.input_len == 65)
+        }
+        ProtoKind::AulaV5Pro => {
+            i.output_len == 33
+                && i.input_len == 33
+                && i.product.trim().eq_ignore_ascii_case("aula-v5pro")
+        }
+        ProtoKind::BytechUni21 => i.output_len == 21 && i.input_len == 21,
+        ProtoKind::MicLinkAiMouse => {
+            i.output_len == 33
+                && i.input_len == 33
+                && i.product.trim().eq_ignore_ascii_case("aimouse")
+        }
+        ProtoKind::Nut108SignalRgb => {
+            i.output_len == 33
+                && i.input_len == 33
+                && i.product.trim().eq_ignore_ascii_case("nut108 2.4g wireless")
+        }
+        ProtoKind::MchoseFeat520 { is_g87 } => {
+            i.feature_len == 520
+                && if is_g87 {
+                    i.path.to_ascii_lowercase().contains("&mi_01&col06#")
+                } else {
+                    i.input_len == 8 && i.output_len == 0
+                }
+        }
+        ProtoKind::UluReload => {
+            i.output_len == 17
+                && i.input_len == 17
+                && i.product.trim().eq_ignore_ascii_case("reload")
+        }
+        ProtoKind::HecateMax { .. } | ProtoKind::HecateGx03Tws => {
+            (5..=512).contains(&i.output_len) && (8..=512).contains(&i.input_len)
+        }
+        ProtoKind::EdifierHaloSpaceEc => {
+            (64..=512).contains(&i.output_len) && (64..=512).contains(&i.input_len)
+        }
+        ProtoKind::HyperxCloud3 => {
+            (i.output_len >= 62 || i.feature_len >= 62) && i.input_len >= 5
+        }
+        ProtoKind::HyperxFlightS { .. } => {
+            (16..=512).contains(&i.output_len) && (8..=512).contains(&i.input_len)
+        }
+        ProtoKind::EightBitDoDinput => {
+            matches!(i.usage, 0x0004 | 0x0005) && (15..=128).contains(&i.input_len)
+        }
+        ProtoKind::EightBitDoUltimate2Dongle => {
+            (8..=64).contains(&i.output_len) && (24..=64).contains(&i.input_len)
+        }
+        ProtoKind::AtkHoltekF0 => i.feature_len == 9 && i.input_len >= 10,
+        ProtoKind::AstroA50Gen4 => i.output_len == 64 && i.input_len == 64,
+        ProtoKind::SteelSeriesRivalMouse { .. } => i.output_len >= 64 && i.input_len >= 4,
+        ProtoKind::RapooVt9Feature2A => (10..=4096).contains(&i.feature_len),
+        ProtoKind::RapooVt9Passive => (7..=4096).contains(&i.input_len),
+        ProtoKind::RapooV700Passive => {
+            matches!(i.usage, 0x0002 | 0x000e) && (9..=4096).contains(&i.input_len)
+        }
     }
 }
 
 fn match_entry(i: &HidInterface) -> Option<&'static ProtoEntry> {
+    if reserved_by_rog(i) {
+        return None;
+    }
     TABLE.iter().find(|entry| {
         i.vendor_id == entry.vid
             && (entry.pid == 0 || i.product_id == entry.pid)
@@ -2388,14 +3171,44 @@ fn parse_switch_pro(buf: &[u8]) -> Option<Parsed> {
     Some(estimated_battery(step * 25, Some(charging)))
 }
 
+fn beitong_scramble(v: u8) -> u8 {
+    const NIBBLES: [u8; 16] = [
+        0x0, 0xa, 0x6, 0xf, 0x1, 0xc, 0x2, 0x9, 0xe, 0x3, 0x7, 0xd, 0x4, 0xb, 0x5, 0x8,
+    ];
+    (NIBBLES[usize::from(v >> 4)] << 4) | ((v & 0x0f) ^ 0x08)
+}
+
+fn beitong_unscramble(v: u8) -> u8 {
+    const INV: [u8; 16] = [
+        0x0, 0x4, 0x6, 0x9, 0xc, 0xe, 0x2, 0xa, 0xf, 0x7, 0x1, 0xd, 0x5, 0xb, 0x8, 0x3,
+    ];
+    (INV[usize::from(v >> 4)] << 4) | ((v & 0x0f) ^ 0x08)
+}
+
+fn parse_beitong_kp40_mode(buf: &[u8], scrambled: bool) -> Option<Parsed> {
+    if buf.len() < 5 || buf[0] != 0x02 {
+        return None;
+    }
+    if scrambled {
+        if beitong_unscramble(buf[1]) != 0x15 || beitong_unscramble(buf[3]) != 0x00 {
+            return None;
+        }
+        let pct = beitong_unscramble(buf[2]);
+        if !(1..=100).contains(&pct) {
+            return None;
+        }
+        let state = beitong_unscramble(buf[4]);
+        return Some(exact_battery(pct, Some((state & 0x0f) != 0), None));
+    }
+    if buf[1] != 0x15 || buf[3] != 0x00 || (buf[4] & 0xf0) != 0x50 || !(1..=100).contains(&buf[2]) {
+        return None;
+    }
+    Some(exact_battery(buf[2], Some((buf[4] & 0x0f) != 0), None))
+}
+
+#[cfg(test)]
 fn parse_beitong_kp40(buf: &[u8]) -> Option<Parsed> {
-    if buf.len() < 5 || buf[0] != 0x02 || buf[1] != 0x15 {
-        return None;
-    }
-    if buf[2] > 100 || !matches!(buf[4], 0x50 | 0x51) {
-        return None;
-    }
-    Some(exact_battery(buf[2], Some(buf[4] == 0x51), None))
+    parse_beitong_kp40_mode(buf, false)
 }
 
 fn compx_checksum(frame: &[u8; 16]) -> u8 {
@@ -2562,8 +3375,11 @@ fn parse_ss_nova_pro(buf: &[u8]) -> Option<Parsed> {
 }
 
 fn parse_ss_nova_elite(buf: &[u8]) -> Option<Parsed> {
-    if buf.len() < 16 || buf[0] != 0x01 || buf[1] != 0xb0 || buf[14] == 0x01 || buf[6] > 100 {
+    if buf.len() < 16 || buf[0] != 0x01 || buf[1] != 0xb0 || buf[6] > 100 {
         return None;
+    }
+    if buf[14] == 0x01 || buf[15] == 0x01 {
+        return Some(Parsed::Offline);
     }
     Some(exact_battery(buf[6], Some(buf[15] == 0x02), None))
 }
@@ -3024,11 +3840,11 @@ fn parse_rog_pelta_charge(buf: &[u8]) -> Option<bool> {
     }
 }
 
-fn parse_jabra_gnp(buf: &[u8], seq: u8) -> Option<Parsed> {
+fn parse_jabra_gnp(buf: &[u8], addr: u8, seq: u8) -> Option<Parsed> {
     if buf.len() < 9
         || buf[0] != 0x05
         || buf[1] != 0x00
-        || buf[2] != 0x04
+        || buf[2] != addr
         || buf[3] != seq
         || (buf[4] & 0xc0) != 0xc0
         || buf[5] != 0x12
@@ -3352,6 +4168,1483 @@ fn parse_rawm_json(stream: &[u8]) -> Option<Parsed> {
     Some(exact_battery(pct as u8, chg, None))
 }
 
+fn parse_logi_g325(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() < 14
+        || frame[0] != 0x50
+        || frame[1] != 0x23
+        || frame[2] != 0x0b
+        || frame[5] != 0x10
+        || frame[9] != 0x07
+    {
+        return None;
+    }
+    let pct = frame[12];
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    Some(exact_battery(pct, Some(frame[13] == 0x02), None))
+}
+
+fn parse_huawei_cd28s(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() != 64 || frame[0] != 0x05 || frame[3] != 0x1a || frame[7] > 0xfd {
+        return None;
+    }
+    let level = frame[8];
+    if level == 0 {
+        return Some(Parsed::Offline);
+    }
+    if level > 100 {
+        return None;
+    }
+    let charging = match frame[9] {
+        0 => Some(false),
+        1 | 2 => Some(true),
+        _ => return None,
+    };
+    Some(exact_battery(level, charging, None))
+}
+
+fn strip_unnumbered_65(frame: &[u8]) -> Option<&[u8]> {
+    match frame.len() {
+        65 if frame[0] == 0x00 => Some(&frame[1..]),
+        64 => Some(frame),
+        _ => None,
+    }
+}
+
+fn parse_alienware_aw610m(frame: &[u8]) -> Option<Parsed> {
+    let p = strip_unnumbered_65(frame)?;
+    if p[0] != 0xc0 || p[1] != 0x0a || p[2] != 0x04 || (p[6] & 0xfe) != 0 {
+        return None;
+    }
+    let pct = p[10];
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    Some(exact_battery(pct, Some(p[6] == 0x01), None))
+}
+
+fn parse_ajazz_hechi_363c(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() != 64 || (frame[0] & 0xfe) != 0x0a || frame[1] != 0x13 || frame[3] != 0x00 {
+        return None;
+    }
+    let pct = frame[18];
+    if pct == 0 {
+        return Some(Parsed::Offline);
+    }
+    if pct > 100 {
+        return None;
+    }
+    let charging = match frame[20] {
+        // 无线接收器侧不携带可靠充电标志，保守留空；有线端 byte[17]==1 为充电中。
+        1 => None,
+        0 => Some(frame[17] == 0x01),
+        _ => return None,
+    };
+    Some(exact_battery(pct, charging, None))
+}
+
+fn parse_skn_ultralink_8k(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() >= 21 && frame[0] == 0xb4 && frame[1] == 0x06 {
+        let pct = frame[20] & 0x7f;
+        if pct == 0 {
+            return Some(Parsed::Offline);
+        }
+        if pct > 100 {
+            return None;
+        }
+        return Some(exact_battery(pct, Some((frame[20] & 0x80) != 0), None));
+    }
+    if frame.len() >= 6 && frame[0] == 0xb6 && frame[1] == 0xe2 {
+        if frame[3] == 0x00 {
+            return Some(Parsed::Offline);
+        }
+        if frame[3] == 0x01 && (1..=100).contains(&frame[5]) {
+            return Some(exact_battery(frame[5], Some(frame[4] == 0x01), None));
+        }
+    }
+    None
+}
+
+fn parse_aula_x5_link(frame: &[u8]) -> Option<bool> {
+    if frame.len() < 5 || frame[0] != 0x0a || frame[1] != 0xd0 || frame[3] != 0x00 {
+        return None;
+    }
+    match frame[4] {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+fn parse_aula_x5_battery(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() < 19 || frame[0] != 0x0a || frame[1] != 0x81 || frame[3] != 0x00 || frame[17] > 1 {
+        return None;
+    }
+    let pct = frame[18];
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    Some(exact_battery(pct, Some(frame[17] == 0x01), None))
+}
+
+fn parse_aula_headset_55(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() != 64 || frame[0] != 0x55 || frame[1] != 0x65 {
+        return None;
+    }
+    let pct = frame[2];
+    match frame[3] {
+        0x1a => Some(Parsed::Offline),
+        0x02 if (1..=100).contains(&pct) => Some(exact_battery(pct, Some(false), None)),
+        0x00 | 0x03 if (1..=100).contains(&pct) => Some(exact_battery(pct, Some(true), None)),
+        0x04 if pct == 100 => Some(exact_battery(100, Some(true), None)),
+        _ => None,
+    }
+}
+
+fn parse_rk_mg6(frame: &[u8]) -> Option<Parsed> {
+    let p = strip_unnumbered_65(frame)?;
+    if (p[0] & 0x1f) != 0x01 || (p[1] & 0x0f) != 0x01 || p[2] != 0x02 {
+        return None;
+    }
+    if (p[3] & 0x10) == 0 {
+        return Some(Parsed::Offline);
+    }
+    if p[7] != 0x00 || !(1..=100).contains(&p[6]) {
+        return None;
+    }
+    Some(exact_battery(p[6], Some(p[10] == 0x01), None))
+}
+
+fn parse_leobog_gm5_se(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() != 9 || frame[0] != 0x09 {
+        return None;
+    }
+    if frame[1] == 0 {
+        return Some(Parsed::Offline);
+    }
+    if frame[1] > 100 {
+        return None;
+    }
+    Some(exact_battery(frame[1], None, None))
+}
+
+fn parse_cherry_m50(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() < 23
+        || frame[0] != 0xa1
+        || frame[1] != 0x02
+        || frame[20] != 0x02
+        || frame[21] != 0x25
+    {
+        return None;
+    }
+    let pct = frame[22];
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    Some(exact_battery(pct, None, None))
+}
+
+fn parse_asus_rog_kb(frame: &[u8], pct_off: usize) -> Option<Parsed> {
+    let p = strip_unnumbered_65(frame)?;
+    if p[0] != 0x12 || p[1] != 0x01 || pct_off >= p.len() {
+        return None;
+    }
+    let raw = p[pct_off];
+    if raw == 0x00 || raw == 0xff {
+        return Some(Parsed::Offline);
+    }
+    if raw > 100 {
+        return None;
+    }
+    Some(exact_battery(raw, Some(p[8] == 0x01), None))
+}
+
+fn xor_slice(bytes: &[u8]) -> u8 {
+    bytes.iter().fold(0u8, |acc, &b| acc ^ b)
+}
+
+fn parse_razer_ff14_headset(frame: &[u8], domain: u8, xbox: bool) -> Option<Parsed> {
+    if frame.len() != 64 || frame[0] != 0x02 || frame[10] != 0x21 {
+        return None;
+    }
+    // 校验 0..63 XOR 为 0x00 或 0x02（部分固件跳过/包含 report ID 0x02）。
+    if !matches!(xor_slice(&frame[..63]), 0x00 | 0x02) {
+        return None;
+    }
+    if (frame[9] & 0x7f) != 0x00 || (domain == 0x80 && frame[9] != 0x80) {
+        return None;
+    }
+    if xbox {
+        if frame[1] != 0x02 || frame[2] != 0x60 || !(0x04..=0x34).contains(&frame[6]) {
+            return None;
+        }
+    } else {
+        if !matches!(frame[11], 0x01 | 0x02) || !(0x01..=0x31).contains(&frame[12]) {
+            return None;
+        }
+    }
+    let pct = frame[13];
+    if pct == 0xff || (!xbox && pct == 0x00) {
+        return Some(Parsed::Offline);
+    }
+    if pct > 100 {
+        return None;
+    }
+    Some(exact_battery(pct, None, None))
+}
+
+fn parse_razer_bs_v3x(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() != 64
+        || frame[0] != 0x07
+        || frame[1] != 0x02
+        || frame[2] != 0x03
+        || frame[7] != 0x07
+        || frame[8] != 0x80
+        || xor_slice(&frame[3..63]) != 0x00
+    {
+        return None;
+    }
+    let pct = frame[10];
+    if pct == 0x00 || pct == 0xff {
+        return Some(Parsed::Offline);
+    }
+    if pct > 100 {
+        return None;
+    }
+    Some(exact_battery(pct, None, None))
+}
+
+fn parse_ff1c_gate_online(frame: &[u8]) -> Option<bool> {
+    if frame.len() != 64 || frame[0] != 0x04 || frame[3] != 0xaa || frame[7] != 0x00 {
+        return None;
+    }
+    match frame[8] {
+        0xff => Some(true),
+        0x00 => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_cherry_ff1c(frame: &[u8], cmd: u8, require_seq20: bool) -> Option<Parsed> {
+    if frame.len() != 64 || frame[0] != 0x04 || frame[3] != cmd {
+        return None;
+    }
+    if require_seq20 && (frame[1] != 0x20 || frame[7] != 0x00 || frame[9] > 1) {
+        return None;
+    }
+    if cmd == 0x9a && frame[7] != 0x00 {
+        return None;
+    }
+    let pct = frame[8];
+    if pct == 0 {
+        return Some(Parsed::Offline);
+    }
+    if pct > 100 {
+        return None;
+    }
+    Some(exact_battery(pct, Some(frame[9] == 0x01), None))
+}
+
+fn parse_xiberia_55(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() != 64 || frame[0] != 0x55 || frame[1] != 0x65 {
+        return None;
+    }
+    // 兼容传统 55 65 00 <pct> 与新版 55 65 <pct> <state> 两种格式。
+    if frame[2] == 0x00 && (1..=100).contains(&frame[3]) {
+        return Some(exact_battery(frame[3], None, None));
+    }
+    parse_aula_headset_55(frame)
+}
+
+fn parse_vgn_ldms(frame: &[u8]) -> Option<Parsed> {
+    if !matches!(frame.len(), 33 | 64)
+        || !matches!(frame[0], 0xa0 | 0xa1)
+        || frame[1] != 0x02
+        || frame[2] != 0x25
+    {
+        return None;
+    }
+    let pct = frame[3];
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    Some(exact_battery(pct, None, None))
+}
+
+fn parse_savage_sg(frame: &[u8]) -> Option<Parsed> {
+    let p = strip_unnumbered_65(frame)?;
+    if p[0] != 0x8b || !(1..=100).contains(&p[1]) {
+        return None;
+    }
+    Some(exact_battery(p[1], None, None))
+}
+
+fn parse_bytech_uni_gate(frame: &[u8]) -> bool {
+    frame.len() >= 14
+        && frame[0] == 0x08
+        && frame[1] == 0xfd
+        && frame[2] == 0x00
+        && frame[..14].iter().fold(0u8, |a, &b| a.wrapping_add(b)) == 0xff
+}
+
+fn parse_bytech_uni_status(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() < 10
+        || frame[0] != 0x08
+        || frame[1] != 0x02
+        || frame[2] != 0x00
+        || (frame[3] & 0x10) != 0
+        || frame[4] != 0x04
+        || frame[..10].iter().fold(0u8, |a, &b| a.wrapping_add(b)) != 0xff
+    {
+        return None;
+    }
+    if frame[6] == 0x00 {
+        return Some(Parsed::Offline);
+    }
+    if frame[6] != 0x01 {
+        return None;
+    }
+    let pct = frame[7] & 0x7f;
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    Some(exact_battery(pct, Some((frame[7] & 0x80) != 0), None))
+}
+
+fn parse_langtu_aa55(frame: &[u8]) -> Option<Parsed> {
+    let p = strip_unnumbered_65(frame)?;
+    if p[0] != 0xaa || p[1] != 0x55 || p[2] != 0xcc || p[3] != 0x33 || !matches!(p[4], 0x0e | 0xfd) {
+        return None;
+    }
+    if p[5] == 0x00 {
+        return Some(Parsed::Offline);
+    }
+    if p[5] > 100 {
+        return None;
+    }
+    Some(exact_battery(p[5], None, None))
+}
+
+fn parse_eweadn_beiyin(frame: &[u8]) -> Option<Parsed> {
+    let valid_len = frame.len() == 16 || frame.len() == 64;
+    if !valid_len
+        || frame[0] != 0x03
+        || frame[1] != 0x50
+        || frame[2] != 0x00
+        || !(frame[3] == 0x0b || (frame.len() == 64 && frame[3] == 59))
+        || (frame[4] & 0xfd) != 0x00
+        || frame[5] != 0x01
+    {
+        return None;
+    }
+    if frame[6] == 0x00 {
+        return Some(Parsed::Offline);
+    }
+    let pct = frame[6] & 0x7f;
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    Some(exact_battery(pct, Some((frame[6] & 0x80) != 0), None))
+}
+
+fn parse_machenike_l7_air(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() != 64 || frame[0] != 0x04 || frame[3] != 0x1a || frame[7] != 0x00 {
+        return None;
+    }
+    let pct = frame[8];
+    if pct > 100 {
+        return None;
+    }
+    let charging = match frame[9] {
+        0x01 => Some(true),
+        0x00 | 0x02 => None,
+        _ => return None,
+    };
+    Some(exact_battery(pct, charging, None))
+}
+
+fn parse_keychron_nape_pro(frame: &[u8]) -> Option<Parsed> {
+    let p = match frame.len() {
+        33 if frame[0] == 0x00 => &frame[1..],
+        32 => frame,
+        _ => return None,
+    };
+    if p[0] != 0xa7 || p[1] != 0x31 {
+        return None;
+    }
+    if p[2] == 0x00 {
+        return Some(Parsed::Offline);
+    }
+    if p[2] > 100 {
+        return None;
+    }
+    Some(exact_battery(p[2], Some(p[3] == 0x01), None))
+}
+
+fn parse_raigor_b5(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() != 8 || frame[0] != 0xb5 {
+        return None;
+    }
+    if frame[1] == 0x67 && (1..=100).contains(&frame[7]) {
+        return Some(exact_battery(frame[7], None, None));
+    }
+    if frame[1] == 0x05 && frame[2] == 0x94 && (1..=100).contains(&frame[6]) {
+        return Some(exact_battery(frame[6], None, None));
+    }
+    None
+}
+
+fn parse_hs6219(frame: &[u8]) -> Option<Parsed> {
+    if frame.len() != 32 || frame[0] != 0x0e || frame[1] != 0x20 {
+        return None;
+    }
+    if (frame[9] & 0x80) == 0 {
+        return Some(Parsed::Offline);
+    }
+    let pct = frame[8] & 0x7f;
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    Some(exact_battery(pct, Some((frame[8] & 0x80) != 0), None))
+}
+
+fn parse_durgod_k330w(frame: &[u8]) -> Option<Parsed> {
+    let p = strip_unnumbered_65(frame)?;
+    if p[0] != 0x83
+        || p[1] != 0x07
+        || p[2] != 0xe3
+        || (p[3] & 0xef) != 0x00
+        || p[4] != 0xc1
+        || p[5] != 0x01
+        || p[6] != 0x00
+        || p[7] != 0x01
+    {
+        return None;
+    }
+    let pct = p[8];
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    Some(exact_battery(pct, None, None))
+}
+
+fn parse_bytech_916(frame: &[u8], has_charging: bool) -> Option<Parsed> {
+    if frame.len() < 10
+        || frame[..7] != [0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02]
+    {
+        return None;
+    }
+    if frame[8] == 0x00 {
+        return Some(Parsed::Offline);
+    }
+    if frame[8] > 100 {
+        return None;
+    }
+    let charging = if has_charging {
+        if frame[7] != 0x00 || (frame[9] & 0xec) != 0x00 {
+            return None;
+        }
+        Some((frame[9] & 0xf0) == 0x10)
+    } else {
+        None
+    };
+    Some(exact_battery(frame[8], charging, None))
+}
+
+// ── 第三批上游协议解析函数 ───────────────────────────────────
+
+fn strip_unnumbered_33(frame: &[u8]) -> Option<&[u8]> {
+    if frame.len() == 33 && frame[0] == 0x00 {
+        Some(&frame[1..])
+    } else if frame.len() == 32 {
+        Some(frame)
+    } else {
+        None
+    }
+}
+
+fn parse_sony_inzone_payload(raw: &[u8], expected_idx: u8) -> Option<&[u8]> {
+    let p = strip_unnumbered_65(raw)?;
+    if p[0] != 0xa0 || p[1] != expected_idx || !(1..=60).contains(&p[3]) {
+        return None;
+    }
+    Some(p)
+}
+
+fn parse_sony_inzone_rf(raw: &[u8]) -> Option<bool> {
+    let p = parse_sony_inzone_payload(raw, 0x03)?;
+    match p[4] {
+        0xcc => Some(true),
+        0xdd => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_sony_inzone_batt(raw: &[u8]) -> Option<u8> {
+    let p = parse_sony_inzone_payload(raw, 0x04)?;
+    match p[4] {
+        0 => Some(10),
+        1 => Some(40),
+        2 => Some(70),
+        3 => Some(100),
+        _ => None,
+    }
+}
+
+fn parse_sony_inzone_charge(raw: &[u8]) -> Option<bool> {
+    let p = parse_sony_inzone_payload(raw, 0x09)?;
+    match p[4] {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+fn centurion50_payload(raw: &[u8]) -> Option<&[u8]> {
+    if raw.len() < 5 || raw[0] != 0x50 || raw[1] != 0x23 {
+        return None;
+    }
+    let n = usize::from(raw[2]);
+    if n <= 1 || 3 + n > raw.len() {
+        return None;
+    }
+    Some(&raw[4..3 + n])
+}
+
+fn parse_centurion50_batt(data: &[u8]) -> Option<Parsed> {
+    if data.is_empty() || data[0] > 100 {
+        return None;
+    }
+    let chg = (data.len() >= 3 && data[2] <= 2).then(|| matches!(data[2], 1 | 2));
+    Some(exact_battery(data[0], chg, None))
+}
+
+const LOGI_F2_HEADER: [u8; 16] = [
+    0xf2, 0x01, 0x05, 0x1e, 0xfa, 0x82, 0x40, 0xce,
+    0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00,
+];
+
+fn parse_logi_f2_reply(raw: &[u8], idx: u8, fn_id: u8) -> Option<Result<&[u8], ()>> {
+    if raw.len() < 20 || raw[0] != 0xf2 || raw[1] != 0x00 {
+        return None;
+    }
+    let m = &raw[16..];
+    let fnsw = ((fn_id & 0x0f) << 4) | 0x0b;
+    if m[0] == idx && m[1] == fnsw {
+        return Some(Ok(&m[2..]));
+    }
+    if m[0] == 0xff && m[1] == idx && m[2] == fnsw {
+        return Some(Err(()));
+    }
+    None
+}
+
+fn parse_logi_f2_batt(data: &[u8]) -> Option<Parsed> {
+    if data.len() < 3 || !(1..=100).contains(&data[0]) {
+        return None;
+    }
+    let chg = (data[2] <= 2).then(|| data[2] != 0);
+    Some(exact_battery(data[0], chg, None))
+}
+
+fn mv_table_to_percent(mv: i32, table: &[f64; 11]) -> u8 {
+    let f = f64::from(mv);
+    if f <= table[0] {
+        return 0;
+    }
+    if f >= table[10] {
+        return 100;
+    }
+    for idx in 0..10 {
+        let (lo, hi) = (table[idx], table[idx + 1]);
+        if f >= lo && f <= hi {
+            let frac = if hi > lo { (f - lo) / (hi - lo) } else { 0.0 };
+            let pct = (idx as f64 * 10.0 + frac * 10.0).floor() as i32;
+            return pct.clamp(0, 100) as u8;
+        }
+    }
+    100
+}
+
+const STINGER_CHG_MV: [f64; 11] = [
+    3400.0, 3830.9, 3870.7, 3916.2, 3929.9, 3945.6, 3967.4, 4000.0, 4049.7, 4090.0, 4130.0,
+];
+const STINGER_DIS_MV: [f64; 11] = [
+    3517.4, 3650.8, 3699.8, 3738.1, 3763.3, 3784.7, 3838.1, 3905.2, 3954.2, 4042.3, 4120.5,
+];
+const STINGER_CONN_PREFIX: [u8; 20] = [
+    0xff, 0x07, 0x00, 0xfd, 0x04, 0x00, 0x00, 0x02, 0x82, 0x03,
+    0x05, 0x29, 0x0f, 0x00, 0x00, 0x03, 0x68, 0x10, 0x00, 0x00,
+];
+const STINGER_BATT_PREFIX: [u8; 12] = [
+    0xff, 0x07, 0x00, 0xfd, 0x04, 0x0c, 0xf1, 0x02, 0x01, 0x04, 0xf0, 0x0c,
+];
+
+fn parse_stinger_conn(raw: &[u8]) -> Option<bool> {
+    if raw.len() < 20
+        || raw[0] != 0xff
+        || !raw[1..].iter().any(|&b| b != 0)
+        || raw.starts_with(&STINGER_CONN_PREFIX)
+        || (raw[1] == 0x01 && raw[2] == 0x00)
+        || (raw[1] == 0x12 && raw[2] == 0x05)
+    {
+        return None;
+    }
+    match raw[11] {
+        0x01 => Some(true),
+        0x00 => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_stinger_batt(raw: &[u8], require_hp_header: bool) -> Option<Parsed> {
+    if raw.len() < 13
+        || raw[0] != 0xff
+        || !raw[1..].iter().any(|&b| b != 0)
+        || raw.starts_with(&STINGER_BATT_PREFIX)
+        || (require_hp_header && (raw[1] != 0x12 || raw[2] != 0x05))
+    {
+        return None;
+    }
+    if raw[9] == 0x06 {
+        return Some(exact_battery(100, Some(false), None));
+    }
+    if !matches!(raw[9], 0x03 | 0x05) {
+        return None;
+    }
+    let mv = i16::from_le_bytes([raw[11], raw[12]]) as i32;
+    if !(2500..=5000).contains(&mv) {
+        return None;
+    }
+    let chg = raw[9] == 0x05;
+    let pct = mv_table_to_percent(mv, if chg { &STINGER_CHG_MV } else { &STINGER_DIS_MV });
+    Some(estimated_battery(pct, Some(chg)))
+}
+
+fn parse_cloud_core_batt(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() < 13
+        || raw[0] != 0xff
+        || raw[1] != 0x12
+        || raw[3] != 0xfe
+        || raw.starts_with(&STINGER_BATT_PREFIX)
+    {
+        return None;
+    }
+    let mv = u16::from_le_bytes([raw[11], raw[12]]) as i32;
+    if mv == 0 {
+        return Some(Parsed::Offline);
+    }
+    if !(2500..=5000).contains(&mv) {
+        return None;
+    }
+    let pct = mv_table_to_percent(mv, &STINGER_DIS_MV);
+    Some(estimated_battery(pct, None))
+}
+
+fn parse_atk_nearlink(raw: &[u8], rid: u8, seq: u8, req: &[u8]) -> Option<Parsed> {
+    if raw.len() != 64 || raw[0] != rid || raw[1] != seq || raw[2] != 0x00 || raw == req {
+        return None;
+    }
+    if !raw[3..].iter().any(|&b| b != 0) {
+        return Some(Parsed::Offline);
+    }
+    if !matches!(raw[3], 0x00 | 0x1a) || raw[9] > 1 {
+        return None;
+    }
+    let pct = raw[8];
+    if pct == 0 {
+        return Some(Parsed::Offline);
+    }
+    if pct > 100 {
+        return None;
+    }
+    Some(exact_battery(pct, Some(raw[9] == 1), None))
+}
+
+fn parse_atk_hfd_kb(raw: &[u8]) -> Option<Parsed> {
+    let p = strip_unnumbered_33(raw)?;
+    if p[0] != 0x02 || p[1] != 0x96 || p[2] != 0x24 || p[4] > 1 {
+        return None;
+    }
+    if !(1..=100).contains(&p[3]) {
+        return None;
+    }
+    Some(exact_battery(p[3], Some(p[4] == 1), None))
+}
+
+fn parse_xiaomi_m001(raw: &[u8]) -> Option<Parsed> {
+    let p = strip_unnumbered_33(raw)?;
+    if p[0] != 0x00 || p[1] != 0x16 || p[2] != 0x02 || p[3] != 0x01 {
+        return None;
+    }
+    if p[4] == 0 {
+        return Some(Parsed::Offline);
+    }
+    if p[4] > 100 {
+        return None;
+    }
+    Some(exact_battery(p[4], None, None))
+}
+
+fn parse_dareu_hs(raw: &[u8], rid: u8, target_slot: u8) -> Option<Parsed> {
+    if raw.len() != 65 || raw[0] != rid {
+        return None;
+    }
+    let r = &raw[1..];
+    if (r[0] & 0x0f) != 0x02 || (r[0] & 0xf0) != target_slot || r[2] != 0x07 || r[3] != 0x80 {
+        return None;
+    }
+    let level = r[7];
+    let max = if r[8] == 0 {
+        if !(1..=100).contains(&level) {
+            return None;
+        }
+        100
+    } else {
+        r[8]
+    };
+    if level > max || max > 100 {
+        return None;
+    }
+    let pct = ((u32::from(level) * 100 + u32::from(max) / 2) / u32::from(max)).min(100) as u8;
+    Some(exact_battery(pct, None, None))
+}
+
+fn parse_betop_t9(raw: &[u8]) -> Option<Parsed> {
+    const TABLE: [u8; 5] = [0, 50, 80, 100, 100];
+    if raw.len() < 2 || raw[0] != 0x04 {
+        return None;
+    }
+    let code = usize::from(raw[1] & 0x07);
+    let pct = *TABLE.get(code)?;
+    Some(estimated_battery(pct, None))
+}
+
+fn parse_ninjutso_state(raw: &[u8], cable: bool) -> Option<Parsed> {
+    if raw.len() != 32 || raw[0] != 0x05 || raw[1] != 0x15 || raw[12] > 1 {
+        return None;
+    }
+    if !cable && raw[12] != 1 {
+        return Some(Parsed::Offline);
+    }
+    let (level, chg, full) = (raw[9], raw[10], raw[11]);
+    if level > 100 || chg > 1 || full > 1 {
+        return None;
+    }
+    if full == 1 {
+        return matches!(level, 0 | 100).then(|| exact_battery(100, Some(false), None));
+    }
+    (level >= 1).then(|| exact_battery(level, Some(chg == 1), None))
+}
+
+fn parse_ninjutso_settings(raw: &[u8], compact: bool) -> Option<Parsed> {
+    let (expected_len, sum_end, csum_off) = if compact { (74, 71, 72) } else { (704, 701, 702) };
+    if raw.len() != expected_len || raw[0] != 0x04 || raw[16] > 100 || raw[17] > 1 {
+        return None;
+    }
+    let sum: u32 = raw[..sum_end].iter().map(|&b| u32::from(b)).sum();
+    let expected = u32::from(u16::from_le_bytes([raw[csum_off], raw[csum_off + 1]]));
+    if sum != expected {
+        return None;
+    }
+    Some(exact_battery(raw[16], Some(raw[17] == 1), None))
+}
+
+fn parse_ajazz_aj179_nlp(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() != 64 || raw[0] != 0x06 {
+        return None;
+    }
+    if raw[1] == 0x05 && (raw[9] != 0 || raw[10] != 0) {
+        if raw[12] == 0 {
+            return Some(Parsed::Offline);
+        }
+        if raw[13] <= 100 && raw[14] <= 1 {
+            return Some(exact_battery(raw[13], Some(raw[14] == 1), None));
+        }
+    }
+    if raw[1] == 0xfa && raw[5] == 0x03 && (1..=100).contains(&raw[6]) && raw[7] <= 1 {
+        return Some(exact_battery(raw[6], Some(raw[7] == 1), None));
+    }
+    None
+}
+
+fn parse_langtu_m8led(raw: &[u8], sxs_w910: bool, seq: u8) -> Option<Parsed> {
+    if raw.len() != 41 || raw[0] != 0x06 || raw[3] != 0x81 {
+        return None;
+    }
+    if sxs_w910 && (raw[2] != 0x01 || raw[4] != seq || raw[8] != 0x03 || raw[9] != 0x01) {
+        return None;
+    }
+    let level = raw[10] & 0x7f;
+    if !(1..=100).contains(&level) {
+        return None;
+    }
+    let chg = sxs_w910.then(|| (raw[10] & 0x80) != 0);
+    Some(exact_battery(level, chg, None))
+}
+
+fn parse_machenike_l7_mix(raw: &[u8], cable: bool) -> Option<Parsed> {
+    if raw.len() < 13
+        || raw[0] != 0x51
+        || raw[1] != 0x06
+        || raw[4..8] != [0x8a, 0x24, 0x4e, 0xff]
+    {
+        return None;
+    }
+    let want_transport = if cable { 0 } else { 1 };
+    if (raw[10] & 0x07) != want_transport {
+        return None;
+    }
+    if !cable && (raw[10] & 0x08) == 0 {
+        return Some(Parsed::Offline);
+    }
+    if raw[11] > 100 || raw[12] > 1 {
+        return None;
+    }
+    Some(exact_battery(raw[11], Some(raw[12] == 1), None))
+}
+
+fn parse_lunafury_xvi(raw: &[u8]) -> Option<Parsed> {
+    let p = strip_unnumbered_65(raw)?;
+    if p[0] != 0xa1 || p[3] != 0x02 || p[5] != 0x83 || p[6] > 1 || !(1..=100).contains(&p[7]) {
+        return None;
+    }
+    Some(exact_battery(p[7], Some(p[6] == 1), None))
+}
+
+fn parse_darmoshark_m3_telink(raw: &[u8]) -> Option<Parsed> {
+    if !(21..=33).contains(&raw.len()) || raw[0] != 0x54 || raw[1] != 0xe3 {
+        return None;
+    }
+    if raw[5] == 0 {
+        return Some(Parsed::Offline);
+    }
+    if raw[5] > 100 {
+        return None;
+    }
+    Some(exact_battery(raw[5], None, None))
+}
+
+fn parse_ikbc_1a81(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() != 8 || !matches!(raw[0], 0x00 | 0x06) || raw[1..7].iter().any(|&b| b != 0) {
+        return None;
+    }
+    if !(1..=127).contains(&raw[7]) {
+        return None;
+    }
+    Some(exact_battery(raw[7].min(100), None, None))
+}
+
+fn parse_ikf_linkcodec(raw: &[u8]) -> Option<Parsed> {
+    let pkt = if raw.len() >= 64 && raw[0] == 0x03 && raw[1] == 0x55 {
+        &raw[1..64]
+    } else if raw.len() >= 63 && raw[0] == 0x55 {
+        &raw[..63]
+    } else {
+        return None;
+    };
+    if (pkt[1] & 0x7f) != 0 || (pkt[1] & 0x80) == 0 {
+        return None;
+    }
+    let total_len = usize::from(u16::from_le_bytes([pkt[3], pkt[4]]));
+    let payload = &pkt[5..];
+    if !(5..=payload.len()).contains(&total_len) {
+        return None;
+    }
+    let app = &payload[..total_len];
+    let mut pos = 0;
+    while pos < app.len() {
+        if app[pos] != 0xff {
+            pos += 1;
+            continue;
+        }
+        if pos + 5 > app.len() {
+            break;
+        }
+        let dlen = usize::from(app[pos + 2]);
+        let end = pos + 3 + dlen + 1;
+        if end > app.len() {
+            break;
+        }
+        if app[end - 1] != 0xaa {
+            pos += 1;
+            continue;
+        }
+        let body = &app[pos + 3..pos + 3 + dlen];
+        pos = end;
+        let vals = match body.first().copied() {
+            Some(0xfa) if body.len() >= 5 && body[1] == 0x0c => &body[2..],
+            Some(0x0c) if body.len() >= 4 => &body[1..],
+            _ => continue,
+        };
+        if (1..=100).contains(&vals[0]) {
+            return Some(exact_battery(vals[0], None, None));
+        }
+        if vals[0] == 0 && (1..=100).contains(&vals[1]) {
+            return Some(exact_battery(vals[1], None, None));
+        }
+    }
+    None
+}
+
+fn parse_akko_yzw_batt(raw: &[u8]) -> Option<Parsed> {
+    let p = strip_unnumbered_65(raw)?;
+    if p[0] != 0x01 {
+        return None;
+    }
+    if p[2] != 0x00 {
+        return Some(Parsed::Offline);
+    }
+    if !(1..=100).contains(&p[1]) {
+        return None;
+    }
+    Some(exact_battery(p[1], None, None))
+}
+
+fn parse_darkrim_shadow(raw: &[u8]) -> Option<Parsed> {
+    let f = strip_unnumbered_65(raw)?;
+    if f.len() < 13 || f[0] != 0xfe || f[2] != 0x11 {
+        return None;
+    }
+    let length = usize::from(f[7]);
+    let end = 9 + length;
+    if length < 3 || end + 2 > f.len() {
+        return None;
+    }
+    let expected_crc = u16::from_be_bytes([f[end], f[end + 1]]);
+    if crc16_ccitt_false(&f[..end]) != expected_crc || f[9] != 0x01 {
+        return None;
+    }
+    let values = usize::from(f[10]).min(length - 2);
+    if values < 1 {
+        return None;
+    }
+    let cells = &f[11..11 + values.min(2)];
+    let mut min_lvl: Option<u8> = None;
+    let mut any_chg = false;
+    for &c in cells {
+        let lvl = c & 0x7f;
+        if (1..=100).contains(&lvl) {
+            min_lvl = Some(min_lvl.map_or(lvl, |m| m.min(lvl)));
+            if (c & 0x80) != 0 {
+                any_chg = true;
+            }
+        }
+    }
+    if let Some(lvl) = min_lvl {
+        return Some(exact_battery(lvl, Some(any_chg), None));
+    }
+    if values > 1 && f[11..11 + values.min(3)].iter().all(|&b| b == 0) {
+        return Some(Parsed::Offline);
+    }
+    None
+}
+
+fn parse_vgn_zhou_55(raw: &[u8]) -> Option<Parsed> {
+    let (lvl, tail) = if raw.len() >= 3 && raw[0] == 0x55 && raw[1] == 0x65 {
+        (raw[2], &raw[3..])
+    } else if raw.len() >= 2 && raw[0] == 0x65 {
+        (raw[1], &raw[2..])
+    } else {
+        return None;
+    };
+    if lvl == 0x01 && tail.iter().all(|&b| b == 0) {
+        return None;
+    }
+    (1..=100).contains(&lvl).then(|| exact_battery(lvl, None, None))
+}
+
+fn parse_bloody_r72_direct(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() < 2 || raw[0] != 0x8b || raw[1] > 100 {
+        return None;
+    }
+    if raw[1] <= 1 {
+        return Some(Parsed::Offline);
+    }
+    Some(exact_battery(raw[1], None, None))
+}
+
+fn build_vgn_v4_req(rid: u8) -> [u8; 64] {
+    let mut req = [0u8; 64];
+    req[0] = rid;
+    req[1] = 0x87;
+    req[4] = 0x01;
+    let sum = req[..63].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    req[63] = 0xffu8.wrapping_sub(sum);
+    req
+}
+
+fn parse_vgn_v4_direct(raw: &[u8], rid: u8) -> Option<Parsed> {
+    if raw.len() != 64 || raw[0] != rid {
+        return None;
+    }
+    if raw.iter().fold(0u8, |a, &b| a.wrapping_add(b)) != 0xff {
+        return None;
+    }
+    let p = &raw[1..];
+    if p[0] != 0x87 || p[1] != 0x00 || p[3] != 0x01 || p[4] != 0x00 || !(2..=56).contains(&p[5]) {
+        return None;
+    }
+    if p[6] == 0 {
+        return Some(Parsed::Offline);
+    }
+    if p[6] > 100 {
+        return None;
+    }
+    Some(exact_battery(p[6], None, None))
+}
+
+fn parse_pmo_rdr_reply(raw: &[u8], cmd: u8, payload_len: usize) -> Option<&[u8]> {
+    let p = if raw.len() == payload_len + 1 && raw[0] == 0x00 {
+        &raw[1..]
+    } else if raw.len() == payload_len {
+        raw
+    } else {
+        return None;
+    };
+    if p.len() < 10 || p[0] != 0xaa || p[1] != cmd || p[2] != 0x00 || p[3] != 0x00 || p[7] != 0x55 {
+        return None;
+    }
+    Some(p)
+}
+
+fn parse_pmo_rdr_batt(raw: &[u8], payload_len: usize) -> Option<Parsed> {
+    let p = parse_pmo_rdr_reply(raw, 0x30, payload_len)?;
+    if !(1..=100).contains(&p[8]) || p[9] > 1 {
+        return None;
+    }
+    Some(exact_battery(p[8], None, None))
+}
+
+fn parse_aula_v5_pro(raw: &[u8]) -> Option<Parsed> {
+    let p = strip_unnumbered_33(raw)?;
+    if p[..4] != [0x0a, 0xaa, 0xff, 0xdd] || !(1..=100).contains(&p[4]) {
+        return None;
+    }
+    Some(exact_battery(p[4], None, None))
+}
+
+fn parse_dailing_g4(raw: &[u8]) -> Option<Parsed> {
+    let p = if raw.len() == 65 && raw[0] == 0x55 && raw[1] == 0x65 && raw[64] == 0x00 {
+        &raw[..64]
+    } else {
+        strip_unnumbered_65(raw)?
+    };
+    if p[0] != 0x55 || p[1] != 0x65 || !matches!(p[3], 2..=4) || !(1..=100).contains(&p[2]) {
+        return None;
+    }
+    Some(exact_battery(p[2], Some(p[3] == 3), None))
+}
+
+fn parse_savage_tr50(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() != 64 || raw[..4] != [0x02, 0x12, 0x01, 0x00] || !(1..=100).contains(&raw[4]) {
+        return None;
+    }
+    Some(exact_battery(raw[4], Some(false), None))
+}
+
+fn parse_vgn_king(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() != 64 || raw[0] != 0x20 || raw[8] != 0x08 || !(1..=100).contains(&raw[17]) {
+        return None;
+    }
+    Some(exact_battery(raw[17], None, None))
+}
+
+fn parse_ajazz_997c(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() != 65 || raw[0] != 0x20 {
+        return None;
+    }
+    if raw[8] == 0x08 && (1..=100).contains(&raw[17]) {
+        return Some(exact_battery(raw[17], None, None));
+    }
+    if raw[8] == 0xf0 && !matches!(raw[9], 0x10 | 0x20 | 0x40) && (1..=100).contains(&raw[18]) {
+        return Some(exact_battery(raw[18], Some(raw[17] == 1), None));
+    }
+    None
+}
+
+fn parse_scyrox_v12(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() != 64 || raw[0] != 0x08 || raw[1] != 0x2e || raw[5] > 1 || raw[6] != 1 || raw[62] != 0 {
+        return None;
+    }
+    let sum = raw[..63].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    if sum != raw[63] || !(1..=100).contains(&raw[4]) {
+        return None;
+    }
+    Some(exact_battery(raw[4], Some(raw[5] == 1), None))
+}
+
+fn parse_miclink_aimouse(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() != 33 || raw[0] != 0x0c || raw[1] != 0x4d || raw[3] != 0x69 || raw[4] != 0x00 {
+        return None;
+    }
+    (1..=100).contains(&raw[5]).then(|| exact_battery(raw[5], None, None))
+}
+
+fn parse_nut108_signalrgb(raw: &[u8]) -> Option<Parsed> {
+    let p = strip_unnumbered_33(raw)?;
+    let (level, flags) = (p[2], p[6]);
+    if p[0] != 0x2e
+        || p[1] != 0x00
+        || p[3..6] != [0x06, 0x02, 0x02]
+        || (flags & 0xc0) != 0
+        || p[7..].iter().any(|&b| b != 0)
+        || !(1..=100).contains(&level)
+        || (level == 100 && (flags & 0x02) == 0)
+    {
+        return None;
+    }
+    Some(exact_battery(level, Some((flags & 0x01) != 0), None))
+}
+
+fn parse_mchose_k99_usb(raw: &[u8]) -> Option<Parsed> {
+    let p = strip_unnumbered_65(raw)?;
+    if p[0..3] != [0xaa, 0x05, 0x00] || p[4..8] != [0x38, 0x00, 0x00, 0x00] {
+        return None;
+    }
+    let sum = p[4..].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    if p[3] != sum {
+        return None;
+    }
+    let level = p[40] & 0x7f;
+    (1..=100)
+        .contains(&level)
+        .then(|| exact_battery(level, Some((p[40] & 0x80) != 0), None))
+}
+
+fn parse_mchose_feat520(raw: &[u8], is_g87: bool) -> Option<Parsed> {
+    if raw.len() < 10 || raw[0] != 0x06 {
+        return None;
+    }
+    if is_g87 {
+        if raw[1] != 0x87 || !(1..=100).contains(&raw[8]) {
+            return None;
+        }
+        return Some(exact_battery(raw[8], Some((raw[9] >> 4) == 1 && raw[8] < 100), None));
+    }
+    if raw[..8] != [0x06, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00] || !(1..=100).contains(&raw[8]) {
+        return None;
+    }
+    let chg = (raw[9] == 0x10).then_some(true);
+    Some(exact_battery(raw[8], chg, None))
+}
+
+const RELOAD_MV: [u16; 21] = [
+    3050, 3420, 3480, 3540, 3600, 3660, 3720, 3760, 3800, 3840, 3880,
+    3920, 3940, 3960, 3980, 4000, 4020, 4040, 4060, 4080, 4110,
+];
+
+fn parse_ulu_reload(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() != 17
+        || raw[0] != 0x08
+        || raw[1] != 0x04
+        || raw[2] != 0x00
+        || raw[7] > 1
+        || raw.iter().fold(0u8, |a, &b| a.wrapping_add(b)) != 0x55
+    {
+        return None;
+    }
+    let chg = raw[7] == 1;
+    let mv = u16::from_be_bytes([raw[8], raw[9]]);
+    if mv == 0 {
+        return (1..=100)
+            .contains(&raw[6])
+            .then(|| exact_battery(raw[6], Some(chg), None));
+    }
+    if !(RELOAD_MV[0]..=4350).contains(&mv) {
+        return None;
+    }
+    for i in 0..20 {
+        let (lo, hi) = (RELOAD_MV[i], RELOAD_MV[i + 1]);
+        if mv < hi {
+            let level = (i as u32 * 5 + (u32::from(mv - lo) * 5 + u32::from(hi - lo) / 2) / u32::from(hi - lo))
+                .clamp(1, 100) as u8;
+            return Some(estimated_battery(level, Some(chg)));
+        }
+    }
+    Some(estimated_battery(if chg { 99 } else { 100 }, Some(chg)))
+}
+
+fn parse_hecate_max(raw: &[u8], report_id: u8) -> Option<Parsed> {
+    if raw.len() < 8
+        || raw[0] != report_id
+        || raw[1] != 0x35
+        || raw[2] != 0xbb
+        || raw[3] < 3
+        || raw[4] != 0x00
+    {
+        return None;
+    }
+    if report_id == 0xd0 && raw[5] != 1 {
+        return Some(Parsed::Offline);
+    }
+    let pct = raw[6];
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    let chg = (raw[3] >= 4 && matches!(raw[7], 0..=2)).then_some(raw[7] == 1);
+    Some(exact_battery(pct, chg, None))
+}
+
+fn parse_hecate_gx03_tws(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() < 8
+        || raw[0] != 0xd0
+        || raw[1] != 0x35
+        || raw[2] != 0xbb
+        || raw[3] < 3
+        || !matches!(raw[4], 0x00 | 0x01)
+    {
+        return None;
+    }
+    let mask = raw[5];
+    if (mask & 0x03) == 0 {
+        return Some(Parsed::Offline);
+    }
+    let mut min_pct: Option<u8> = None;
+    let mut any_chg = false;
+    for (bit, idx) in [(0x01u8, 6usize), (0x02u8, 7usize)] {
+        if (mask & bit) != 0 {
+            let pct = raw[idx] & 0x7f;
+            if pct <= 100 {
+                min_pct = Some(min_pct.map_or(pct, |cur| cur.min(pct)));
+                any_chg |= (raw[idx] & 0x80) != 0;
+            }
+        }
+    }
+    min_pct.map(|pct| exact_battery(pct, Some(any_chg), None))
+}
+
+fn build_edifier_ec_req(cmd: u8, out_len: usize) -> Vec<u8> {
+    let mut req = vec![0u8; out_len.clamp(7, 512)];
+    req[..6].copy_from_slice(&[0x2e, 0xaa, 0xec, cmd, 0x00, 0x00]);
+    req[6] = req[1..6].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    req
+}
+
+fn parse_edifier_ec_enc_mode(raw: &[u8]) -> Option<u8> {
+    if raw.len() < 9 || raw[0] != 0x2f || raw[1] != 0xbb || raw[2] != 0xec || raw[3] != 0x65 {
+        return None;
+    }
+    let plen = usize::from(u16::from_be_bytes([raw[4], raw[5]]));
+    if !(2..=57).contains(&plen) || 6 + plen >= raw.len() {
+        return None;
+    }
+    let sum = raw[1..6 + plen].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    if sum != raw[6 + plen] {
+        return None;
+    }
+    matches!(raw[7], 0x00 | 0x10 | 0x30).then_some(raw[7])
+}
+
+fn parse_edifier_ec_batt(raw: &[u8], enc_mode: u8) -> Option<Parsed> {
+    if raw.len() < 8
+        || raw[0] != 0x2f
+        || raw[1] != 0xbb
+        || raw[2] != 0xec
+        || !matches!(raw[3], 0xd0 | 0xf2)
+    {
+        return None;
+    }
+    let plen = usize::from(u16::from_be_bytes([raw[4], raw[5]]));
+    if !(1..=57).contains(&plen) || 6 + plen >= raw.len() {
+        return None;
+    }
+    let sum = raw[1..6 + plen].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+    if sum != raw[6 + plen] {
+        return None;
+    }
+    let payload = &raw[6..6 + plen];
+    let decode = |b: u8| -> Option<u8> {
+        match enc_mode {
+            0x10 => Some(b ^ 0xa5),
+            0x30 => Some(!b),
+            0x00 => Some(b),
+            _ => None,
+        }
+    };
+    if raw[3] == 0xd0 {
+        let pct = decode(payload[0])?;
+        return (pct <= 100).then(|| exact_battery(pct, None, None));
+    }
+    if plen < 5 {
+        return None;
+    }
+    let pct = decode(payload[3])?;
+    let state = decode(payload[4])?;
+    if pct > 100 {
+        return None;
+    }
+    let chg = matches!(state, 0..=2).then_some(state == 1);
+    Some(exact_battery(pct, chg, None))
+}
+
+fn parse_hyperx_cloud3_batt(raw: &[u8]) -> Option<Result<u8, ()>> {
+    if raw.len() < 5 || raw[0] != 0x66 || !matches!(raw[1], 0x89 | 0x0d) {
+        return None;
+    }
+    if raw[2] == 0 && raw[3] == 0 {
+        return Some(Err(()));
+    }
+    (raw[4] <= 100).then_some(Ok(raw[4]))
+}
+
+fn parse_hyperx_cloud3_chg(raw: &[u8]) -> Option<bool> {
+    if raw.len() < 3 || raw[0] != 0x66 || !matches!(raw[1], 0x8a | 0x0c) {
+        return None;
+    }
+    match raw[2] {
+        0 => Some(false),
+        1 | 2 => Some(true),
+        _ => None,
+    }
+}
+
+fn parse_hyperx_flight_s(raw: &[u8], cloud2_kingston: bool) -> Option<Parsed> {
+    if raw.len() >= 5 && matches!(raw[0], 0x0b | 0x06) && raw[3] == 0x01 && raw[4] == 0x03 {
+        return Some(Parsed::Offline);
+    }
+    if raw.len() < 8 {
+        return None;
+    }
+    if cloud2_kingston {
+        if raw[0] != 0x0b || raw[2] != 0xbb || raw[3] != 0x02 || !(1..=100).contains(&raw[7]) {
+            return None;
+        }
+        return Some(exact_battery(raw[7], None, None));
+    }
+    if !matches!(raw[0], 0x0b | 0x06) || raw[3] != 0x02 || (raw[5] == 0 && raw[6] == 0) {
+        return None;
+    }
+    let mv = u16::from_be_bytes([raw[5], raw[6]]);
+    let pct = raw[7];
+    if pct > 100 || (pct == 0 && mv >= 3500) {
+        return None;
+    }
+    Some(exact_battery(pct, None, Some(mv)))
+}
+
+fn parse_eightbitdo_dinput(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() < 15 || !matches!(raw[0], 0x01 | 0x03 | 0x04) {
+        return None;
+    }
+    let pct = raw[14] & 0x7f;
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    Some(exact_battery(pct, Some(pct < 100 && (raw[14] & 0x80) != 0), None))
+}
+
+fn parse_eightbitdo_u2_type(raw: &[u8]) -> Option<u16> {
+    if raw.len() < 24 || raw[0] != 0x02 || raw[1] != 0x04 || raw[4] == 0x21 || raw[5] != 0x01 {
+        return None;
+    }
+    Some(u16::from_le_bytes([raw[22], raw[23]]))
+}
+
+fn parse_eightbitdo_u2_batt(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() < 19 || raw[0] != 0x02 || raw[1] != 0x04 || raw[4] != 0x21 || raw[5] != 0x01 {
+        return None;
+    }
+    let pct = raw[18] & 0x7f;
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    Some(exact_battery(pct, Some(pct < 100 && (raw[18] & 0x80) != 0), None))
+}
+
+fn parse_atk_holtek_f0(raw: &[u8]) -> Option<Parsed> {
+    let p = if raw.first() == Some(&0x00) && raw.len() >= 10 {
+        &raw[1..]
+    } else {
+        raw
+    };
+    if p.len() < 9 || p[0] != 0x82 || p[1..].iter().all(|&b| b == 0) {
+        return None;
+    }
+    if p.len() >= 10 && p[9] == 0 {
+        return Some(Parsed::Offline);
+    }
+    let pct = p[8] & 0x7f;
+    if !(1..=100).contains(&pct) {
+        return Some(Parsed::Offline);
+    }
+    Some(exact_battery(pct, Some((p[8] & 0x80) != 0), None))
+}
+
+fn parse_astro_a50_gen4_linked(raw: &[u8]) -> Option<bool> {
+    if raw.len() != 64 || raw[0] != 0x02 || raw[1] != 0x02 {
+        return None;
+    }
+    Some((raw[3] & 0x02) != 0)
+}
+
+fn parse_astro_a50_gen4_batt(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() != 64 || raw[0] != 0x02 || raw[1] != 0x02 {
+        return None;
+    }
+    let pct = raw[3] & 0x7f;
+    if !(1..=100).contains(&pct) {
+        return None;
+    }
+    Some(exact_battery(pct, Some((raw[3] & 0x80) != 0), None))
+}
+
+fn parse_ss_rival_mouse(raw: &[u8], cmd: u8) -> Option<Parsed> {
+    let p = if raw.first() == Some(&0x00) && raw.len() > 1 {
+        &raw[1..]
+    } else {
+        raw
+    };
+    if cmd == 0x92 {
+        if p.len() < 3 || p[0] != 0x92 || p[1] != 0x00 || !(1..=100).contains(&p[2]) {
+            return None;
+        }
+        return Some(exact_battery(p[2], Some(false), None));
+    }
+    if p.len() >= 4 && p[0] == 0xaa {
+        return (p[1] <= 100).then(|| exact_battery(p[1], Some(p[3] != 0), None));
+    }
+    if p.len() >= 3 && p[0] <= 100 && matches!(p[2], 0 | 1) {
+        return Some(exact_battery(p[0], Some(p[2] == 1), None));
+    }
+    None
+}
+
+fn parse_rapoo_vt9_feature2a(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() < 10 || raw[0] != 0x2a || raw[1..9].iter().all(|&b| b == 0) || raw[9] > 100 {
+        return None;
+    }
+    Some(exact_battery(raw[9], None, None))
+}
+
+fn parse_rapoo_vt9_passive(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() < 7
+        || raw[0] != 0xbb
+        || raw[1] != 0xb0
+        || !matches!(raw[5], 1 | 2)
+        || raw[6] > 100
+    {
+        return None;
+    }
+    Some(exact_battery(raw[6], None, None))
+}
+
+fn parse_rapoo_v700_passive(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() < 9 || raw[8] > 100 {
+        return None;
+    }
+    match raw[0] {
+        0xbd if raw[1] == 0x01 && matches!(raw[7], 1 | 2) => {
+            Some(exact_battery(raw[8], Some(raw[7] == 2), None))
+        }
+        0x07 if matches!(raw[7], 1..=3) => {
+            Some(exact_battery(raw[8], Some(matches!(raw[7], 2 | 3)), None))
+        }
+        _ => None,
+    }
+}
+
 fn read_passive(i: &HidInterface, mut parse: impl FnMut(&[u8]) -> Option<Parsed>) -> Result<Parsed, String> {
     let mut dev = HidDevice::open_read_only(i)?;
     let deadline = Instant::now() + Duration::from_millis(500);
@@ -3489,15 +5782,27 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
             Err(UNAVAILABLE.into())
         }
         ProtoKind::SwitchPro => read_passive(i, parse_switch_pro),
-        ProtoKind::BeitongKp40 => {
+        ProtoKind::BeitongKp40 { mode } => {
             let mut dev = HidDevice::open(i)?;
-            let mut req = vec![0u8; usize::from(i.output_len).clamp(64, 65)];
-            req[0] = 0x02;
-            req[1] = 0x15;
-            let resp = dev
-                .transact(&req, QUERY_TIMEOUT_MS, |r| parse_beitong_kp40(r).is_some())
-                .ok_or(UNAVAILABLE)?;
-            parse_beitong_kp40(&resp).ok_or_else(|| UNAVAILABLE.into())
+            let modes: &[bool] = match mode {
+                1 => &[true],
+                2 => &[true, false],
+                _ => &[false],
+            };
+            let out_len = usize::from(i.output_len).clamp(5, 64);
+            for &scrambled in modes {
+                let mut req = vec![0u8; out_len];
+                req[0] = 0x02;
+                req[1] = if scrambled { beitong_scramble(0x15) } else { 0x15 };
+                if let Some(resp) = dev.transact(&req, QUERY_TIMEOUT_MS, |r| {
+                    parse_beitong_kp40_mode(r, scrambled).is_some()
+                }) {
+                    if let Some(parsed) = parse_beitong_kp40_mode(&resp, scrambled) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            Err(UNAVAILABLE.into())
         }
         ProtoKind::CompX17Output => {
             let mut dev = HidDevice::open(i)?;
@@ -3954,14 +6259,16 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
                 Err(UNAVAILABLE.into())
             }
         }
-        ProtoKind::JabraGnp => {
+        ProtoKind::JabraGnp { addr } => {
             let mut dev = HidDevice::open(i)?;
             let mut req = vec![0u8; usize::from(i.output_len).clamp(64, 65)];
             const SEQ: u8 = 0x20;
-            req[..7].copy_from_slice(&[0x05, 0x04, 0x00, SEQ, 0x46, 0x12, 0x02]);
-            let resp = transact_any(&mut dev, &req, QUERY_TIMEOUT_MS, |r| parse_jabra_gnp(r, SEQ).is_some())
-                .ok_or(UNAVAILABLE)?;
-            parse_jabra_gnp(&resp, SEQ).ok_or_else(|| UNAVAILABLE.into())
+            req[..7].copy_from_slice(&[0x05, addr, 0x00, SEQ, 0x46, 0x12, 0x02]);
+            let resp = transact_any(&mut dev, &req, QUERY_TIMEOUT_MS, |r| {
+                parse_jabra_gnp(r, addr, SEQ).is_some()
+            })
+            .ok_or(UNAVAILABLE)?;
+            parse_jabra_gnp(&resp, addr, SEQ).ok_or_else(|| UNAVAILABLE.into())
         }
         ProtoKind::EposH3Pro { wired } => {
             let mut dev = HidDevice::open(i)?;
@@ -4185,6 +6492,1074 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
             }
             Err(UNAVAILABLE.into())
         }
+        ProtoKind::LogiG325 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[..11].copy_from_slice(&[0x50, 0x23, 0x0b, 0x00, 0x03, 0x1a, 0x00, 0x03, 0x00, 0x07, 0x0a]);
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_logi_g325(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_logi_g325(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::HuaweiCd28s => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[..5].copy_from_slice(&[0x05, 0x20, 0x00, 0x1a, 0x06]);
+            let resp = transact_any(&mut dev, &req, 1500, |r| parse_huawei_cd28s(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_huawei_cd28s(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::AlienwareAw610m => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 65];
+            req[..4].copy_from_slice(&[0x00, 0xc0, 0x0a, 0x00]);
+            let resp = transact_any(&mut dev, &req, 800, |r| parse_alienware_aw610m(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_alienware_aw610m(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::AjazzHechi363c => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[..3].copy_from_slice(&[0x0b, 0x13, 0x00]);
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_ajazz_hechi_363c(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_ajazz_hechi_363c(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::SknUltraLink8k => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[..2].copy_from_slice(&[0xb3, 0x06]);
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_skn_ultralink_8k(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_skn_ultralink_8k(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::AulaX5Mouse => {
+            let mut dev = HidDevice::open(i)?;
+            let mut gate = [0u8; 64];
+            gate[..2].copy_from_slice(&[0x0b, 0xd0]);
+            let link_resp = transact_any(&mut dev, &gate, 500, |r| parse_aula_x5_link(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            if parse_aula_x5_link(&link_resp) != Some(true) {
+                return Ok(Parsed::Offline);
+            }
+            let mut req = [0u8; 64];
+            req[..2].copy_from_slice(&[0x0b, 0x81]);
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_aula_x5_battery(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_aula_x5_battery(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::AulaHeadset55 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[..3].copy_from_slice(&[0x55, 0x65, 0x01]);
+            let resp = transact_any(&mut dev, &req, 800, |r| parse_aula_headset_55(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_aula_headset_55(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::RkMg6Mouse => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 65];
+            req[..5].copy_from_slice(&[0x00, 0x01, 0x01, 0x02, 0x01]);
+            let resp = transact_any(&mut dev, &req, 600, |r| parse_rk_mg6(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_rk_mg6(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::LeobogGm5Se => read_passive(i, parse_leobog_gm5_se),
+        ProtoKind::CherryM50 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[..2].copy_from_slice(&[0xa0, 0x02]);
+            let resp = transact_any(&mut dev, &req, 600, |r| parse_cherry_m50(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_cherry_m50(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::AsusRogKb { pct_off } => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 65];
+            req[..3].copy_from_slice(&[0x00, 0x12, 0x01]);
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_asus_rog_kb(r, pct_off).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_asus_rog_kb(&resp, pct_off).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::RazerFf14Headset { domain, xbox } => {
+            // 先短时被动监听 200ms，无回包时再发一次只读 0x21 查询，避免打扰无线音频流。
+            if let Ok(mut ro) = HidDevice::open_read_only(i) {
+                let deadline = Instant::now() + Duration::from_millis(200);
+                for _ in 0..8 {
+                    let Some(left) = deadline.checked_duration_since(Instant::now()) else { break; };
+                    let Some(frame) = ro.read_report(left.as_millis().max(1) as u32) else { break; };
+                    if let Some(parsed) = parse_razer_ff14_headset(&frame, domain, xbox) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[0] = 0x02;
+            req[2] = 0x60;
+            req[6] = 0x04;
+            req[9] = domain;
+            req[10] = 0x21;
+            req[62] = if domain == 0x80 { 0xc7 } else { 0x47 };
+            let resp = transact_any(&mut dev, &req, 600, |r| {
+                parse_razer_ff14_headset(r, domain, xbox).is_some()
+            })
+            .ok_or(UNAVAILABLE)?;
+            parse_razer_ff14_headset(&resp, domain, xbox).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::RazerBsV3xFeature => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, 64)?;
+            let mut req = [0u8; 64];
+            req[0] = 0x07;
+            req[2] = 0x03;
+            req[6] = 0x02;
+            req[7] = 0x07;
+            req[8] = 0x80;
+            req[62] = 0x85;
+            ch.send(&req, 300)?;
+            std::thread::sleep(Duration::from_millis(50));
+            for _ in 0..4 {
+                if let Ok(resp) = ch.receive(0x07, 300) {
+                    if let Some(parsed) = parse_razer_bs_v3x(&resp) {
+                        return Ok(parsed);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::CherryFf1cKb { variant } => {
+            let mut dev = HidDevice::open(i)?;
+            if variant == 0 {
+                let mut gate = [0u8; 64];
+                gate[..4].copy_from_slice(&[0x04, 0xaa, 0x00, 0xaa]);
+                let gresp = transact_any(&mut dev, &gate, 600, |r| parse_ff1c_gate_online(r).is_some())
+                    .ok_or(UNAVAILABLE)?;
+                if parse_ff1c_gate_online(&gresp) != Some(true) {
+                    return Ok(Parsed::Offline);
+                }
+                let mut req = [0u8; 64];
+                req[..5].copy_from_slice(&[0x04, 0xa0, 0x00, 0x9a, 0x06]);
+                let resp = transact_any(&mut dev, &req, 600, |r| parse_cherry_ff1c(r, 0x9a, false).is_some())
+                    .ok_or(UNAVAILABLE)?;
+                return parse_cherry_ff1c(&resp, 0x9a, false).ok_or_else(|| UNAVAILABLE.into());
+            }
+            if variant == 1 {
+                let mut req = [0u8; 64];
+                req[..5].copy_from_slice(&[0x04, 0x20, 0x00, 0x1a, 0x06]);
+                let resp = transact_any(&mut dev, &req, 600, |r| parse_cherry_ff1c(r, 0x1a, true).is_some())
+                    .ok_or(UNAVAILABLE)?;
+                return parse_cherry_ff1c(&resp, 0x1a, true).ok_or_else(|| UNAVAILABLE.into());
+            }
+            if variant == 3 {
+                let mut gate = [0u8; 64];
+                gate[..4].copy_from_slice(&[0x04, 0xaa, 0x00, 0xaa]);
+                let gresp = transact_any(&mut dev, &gate, 600, |r| parse_ff1c_gate_online(r).is_some())
+                    .ok_or(UNAVAILABLE)?;
+                if parse_ff1c_gate_online(&gresp) != Some(true) {
+                    return Ok(Parsed::Offline);
+                }
+                let mut req = [0u8; 64];
+                req[..5].copy_from_slice(&[0x04, 0x20, 0x00, 0x1a, 0x06]);
+                let resp = transact_any(&mut dev, &req, 600, |r| parse_cherry_ff1c(r, 0x1a, false).is_some())
+                    .ok_or(UNAVAILABLE)?;
+                return parse_cherry_ff1c(&resp, 0x1a, false).ok_or_else(|| UNAVAILABLE.into());
+            }
+            let candidates: &[&[u8]] = &[
+                &[0x04, 0x72, 0x00, 0x1a, 0x03, 0x00, 0x00, 0x55],
+                &[0x04, 0x20, 0x00, 0x1a, 0x06],
+            ];
+            for prefix in candidates {
+                let mut req = [0u8; 64];
+                req[..prefix.len()].copy_from_slice(prefix);
+                if let Some(resp) = transact_any(&mut dev, &req, 600, |r| parse_cherry_ff1c(r, 0x1a, false).is_some()) {
+                    if let Some(parsed) = parse_cherry_ff1c(&resp, 0x1a, false) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::AkkoFf1c1a => {
+            let mut dev = HidDevice::open(i)?;
+            for prefix in [&[0x04u8, 0x00, 0x00, 0x1a, 0x06], &[0x04u8, 0x20, 0x00, 0x1a, 0x06]] {
+                let mut req = [0u8; 64];
+                req[..5].copy_from_slice(prefix);
+                if let Some(resp) = transact_any(&mut dev, &req, 600, |r| parse_cherry_ff1c(r, 0x1a, false).is_some()) {
+                    if let Some(parsed) = parse_cherry_ff1c(&resp, 0x1a, false) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::Xiberia55 => {
+            let mut dev = HidDevice::open(i)?;
+            for prefix in [&[0x55u8, 0x65, 0x01, 0x00], &[0x55u8, 0x65, 0x00, 0x00]] {
+                let mut req = [0u8; 64];
+                req[..4].copy_from_slice(prefix);
+                if let Some(resp) = transact_any(&mut dev, &req, 800, |r| parse_xiberia_55(r).is_some()) {
+                    if let Some(parsed) = parse_xiberia_55(&resp) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::VgnLdms => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = vec![0u8; usize::from(i.output_len).clamp(33, 64)];
+            req[..3].copy_from_slice(&[0xa0, 0x02, 0x25]);
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_vgn_ldms(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_vgn_ldms(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::SavageSg => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 65];
+            req[..9].copy_from_slice(&[0x00, 0x8b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x74]);
+            let resp = transact_any(&mut dev, &req, 600, |r| parse_savage_sg(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_savage_sg(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::BytechMouseUni => {
+            let mut dev = HidDevice::open(i)?;
+            let mut gate = [0u8; 64];
+            gate[..4].copy_from_slice(&[0x08, 0xfd, 0x00, 0xfa]);
+            let _ = transact_any(&mut dev, &gate, 600, parse_bytech_uni_gate).ok_or(UNAVAILABLE)?;
+            let mut req = [0u8; 64];
+            req[..6].copy_from_slice(&[0x08, 0x02, 0x00, 0x00, 0x00, 0xf5]);
+            let resp = transact_any(&mut dev, &req, 800, |r| parse_bytech_uni_status(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_bytech_uni_status(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::LangtuAa55 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 65];
+            req[..6].copy_from_slice(&[0x00, 0xaa, 0x55, 0xcc, 0x33, 0x0e]);
+            let resp = transact_any(&mut dev, &req, 800, |r| parse_langtu_aa55(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_langtu_aa55(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::EweadnBeiyinFeature => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, 64)?;
+            let mut req = [0u8; 64];
+            req[..7].copy_from_slice(&[0x03, 0x22, 0x50, 0x00, 0x02, 0x4f, 0x81]);
+            ch.send(&req, 300)?;
+            std::thread::sleep(Duration::from_millis(100));
+            let resp = ch.receive(0x03, 300)?;
+            parse_eweadn_beiyin(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::MachenikeL7Air => {
+            let mut dev = HidDevice::open(i)?;
+            let mut gate = [0u8; 64];
+            gate[..4].copy_from_slice(&[0x04, 0xaa, 0x00, 0xaa]);
+            let gresp = transact_any(&mut dev, &gate, 800, |r| parse_ff1c_gate_online(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            if parse_ff1c_gate_online(&gresp) != Some(true) {
+                return Ok(Parsed::Offline);
+            }
+            let mut req = [0u8; 64];
+            req[..5].copy_from_slice(&[0x04, 0x1c, 0x00, 0x1a, 0x02]);
+            let resp = transact_any(&mut dev, &req, 800, |r| parse_machenike_l7_air(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_machenike_l7_air(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::KeychronNapePro => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 33];
+            req[..3].copy_from_slice(&[0x00, 0xa7, 0x31]);
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_keychron_nape_pro(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_keychron_nape_pro(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::RaigorB5 => {
+            if let Ok(parsed) = read_passive(i, parse_raigor_b5) {
+                return Ok(parsed);
+            }
+            let mut dev = HidDevice::open(i)?;
+            let req = [0xb5u8, 0x05, 0, 0, 0, 0, 0, 0];
+            let resp = transact_any(&mut dev, &req, 400, |r| parse_raigor_b5(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_raigor_b5(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::Hs6219 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 16];
+            req[..2].copy_from_slice(&[0x0e, 0x20]);
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_hs6219(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_hs6219(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::DurgodK330w => read_passive(i, parse_durgod_k330w),
+        ProtoKind::Bytech916Feature { has_charging } => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, 520)?;
+            let mut req = vec![0u8; 520];
+            req[..7].copy_from_slice(&[0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02]);
+            ch.send(&req, 300)?;
+            std::thread::sleep(Duration::from_millis(30));
+            for _ in 0..3 {
+                if let Ok(resp) = ch.receive(0x09, 300) {
+                    if let Some(parsed) = parse_bytech_916(&resp, has_charging) {
+                        return Ok(parsed);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::SonyInzoneMouse { dongle } => {
+            let mut dev = HidDevice::open(i)?;
+            if dongle {
+                let mut req = [0u8; 65];
+                req[1] = 0xa0;
+                req[2] = 0x03;
+                let rf = transact_any(&mut dev, &req, 600, |r| parse_sony_inzone_rf(r).is_some())
+                    .ok_or(UNAVAILABLE)?;
+                if parse_sony_inzone_rf(&rf) == Some(false) {
+                    return Ok(Parsed::Offline);
+                }
+            }
+            let mut req = [0u8; 65];
+            req[1] = 0xa0;
+            req[2] = 0x04;
+            let resp = transact_any(&mut dev, &req, 600, |r| parse_sony_inzone_batt(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            let pct = parse_sony_inzone_batt(&resp).ok_or(UNAVAILABLE)?;
+            req[2] = 0x09;
+            let chg = transact_any(&mut dev, &req, 300, |r| parse_sony_inzone_charge(r).is_some())
+                .and_then(|r| parse_sony_inzone_charge(&r));
+            Ok(estimated_battery(pct, chg))
+        }
+        ProtoKind::LogiCenturion50 => {
+            let mut dev = HidDevice::open(i)?;
+            let make_frame = |payload: &[u8]| {
+                let mut buf = [0u8; 64];
+                buf[0] = 0x50;
+                buf[1] = 0x23;
+                buf[2] = (payload.len() + 1) as u8;
+                buf[4..4 + payload.len()].copy_from_slice(payload);
+                buf
+            };
+            // 1. 查接收器 Root.getFeature(0x0003) 定位 Centurion 桥接索引
+            let req_bridge = make_frame(&[0x00, 0x01, 0x00, 0x03]);
+            let bresp = transact_any(&mut dev, &req_bridge, 800, |r| {
+                centurion50_payload(r).is_some_and(|p| p.len() >= 3 && p[0] == 0x00 && p[1] == 0x01)
+            })
+            .ok_or(UNAVAILABLE)?;
+            let bridge = centurion50_payload(&bresp).and_then(|p| p.get(2).copied()).unwrap_or(0);
+            if bridge == 0 {
+                return Err(UNAVAILABLE.into());
+            }
+            // 2. 通过桥接查耳机 Root.getFeature(0x0104)
+            let req_bat_id = make_frame(&[bridge, 0x11, 0x00, 0x05, 0x00, 0x00, 0x01, 0x01, 0x04]);
+            let id_resp = transact_any(&mut dev, &req_bat_id, 1000, |r| {
+                centurion50_payload(r).is_some_and(|p| {
+                    p.len() >= 4 && p[0] == bridge
+                        && ((p[1] == 0x00 && p[2] == 0x00 && p[3] == 0x00)
+                            || ((p[1] >> 4) == 1 && (p[1] & 0x0f) == 0 && p.len() >= 8 && p[4] == 0 && p[5] == 0 && p[6] == 0x01))
+                })
+            })
+            .ok_or(UNAVAILABLE)?;
+            let id_p = centurion50_payload(&id_resp).ok_or(UNAVAILABLE)?;
+            if id_p[1] == 0x00 && id_p[2] == 0x00 && id_p[3] == 0x00 {
+                return Ok(Parsed::Offline);
+            }
+            let bat_idx = id_p[7];
+            if bat_idx == 0 {
+                return Err(UNAVAILABLE.into());
+            }
+            // 3. 通过桥接读耳机电量
+            let req_bat = make_frame(&[bridge, 0x11, 0x00, 0x03, 0x00, bat_idx, 0x01]);
+            let bat_resp = transact_any(&mut dev, &req_bat, 1000, |r| {
+                centurion50_payload(r).is_some_and(|p| {
+                    p.len() >= 4 && p[0] == bridge
+                        && ((p[1] == 0x00 && p[2] == 0x00 && p[3] == 0x00)
+                            || ((p[1] >> 4) == 1 && (p[1] & 0x0f) == 0 && p.len() >= 8 && p[4] == 0 && p[5] == bat_idx && p[6] == 0x01))
+                })
+            })
+            .ok_or(UNAVAILABLE)?;
+            let bp = centurion50_payload(&bat_resp).ok_or(UNAVAILABLE)?;
+            if bp[1] == 0x00 && bp[2] == 0x00 && bp[3] == 0x00 {
+                return Ok(Parsed::Offline);
+            }
+            parse_centurion50_batt(&bp[7..]).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::LogiF2Headset => {
+            let mut dev = HidDevice::open(i)?;
+            let len = usize::from(i.output_len).clamp(24, 512);
+            let build = |idx: u8, fn_id: u8, params: &[u8]| {
+                let mut buf = vec![0u8; len];
+                buf[..16].copy_from_slice(&LOGI_F2_HEADER);
+                buf[16] = idx;
+                buf[17] = ((fn_id & 0x0f) << 4) | 0x0b;
+                buf[18..18 + params.len()].copy_from_slice(params);
+                buf
+            };
+            let req1 = build(0x00, 0, &[0x01, 0x04]);
+            let r1 = transact_any(&mut dev, &req1, 800, |r| parse_logi_f2_reply(r, 0x00, 0).is_some())
+                .ok_or(UNAVAILABLE)?;
+            let d1 = parse_logi_f2_reply(&r1, 0x00, 0).and_then(Result::ok).ok_or(UNAVAILABLE)?;
+            let batt_idx = *d1.first().ok_or(UNAVAILABLE)?;
+            if !(1..=0xfe).contains(&batt_idx) {
+                return Err(UNAVAILABLE.into());
+            }
+            let req2 = build(batt_idx, 0, &[]);
+            let r2 = transact_any(&mut dev, &req2, 800, |r| parse_logi_f2_reply(r, batt_idx, 0).is_some())
+                .ok_or(UNAVAILABLE)?;
+            let d2 = parse_logi_f2_reply(&r2, batt_idx, 0).and_then(Result::ok).ok_or(UNAVAILABLE)?;
+            parse_logi_f2_batt(d2).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::HyperxStingerCore { cloud_core, hp_retry } => {
+            let flen = usize::from(i.feature_len).clamp(32, 128);
+            let mut ch = feature::FeatureChannel::open_with_length(i, flen)?;
+            if cloud_core {
+                let mut req = vec![0u8; flen];
+                req[..STINGER_BATT_PREFIX.len()].copy_from_slice(&STINGER_BATT_PREFIX);
+                ch.send(&req, 300)?;
+                for _ in 0..4 {
+                    std::thread::sleep(Duration::from_millis(15));
+                    if let Ok(resp) = ch.receive(0xff, 200) {
+                        if let Some(parsed) = parse_cloud_core_batt(&resp) {
+                            return Ok(parsed);
+                        }
+                    }
+                }
+                return Err(UNAVAILABLE.into());
+            }
+            let max_reads = if hp_retry { 10 } else { 6 };
+            let mut conn_req = vec![0u8; flen];
+            conn_req[..STINGER_CONN_PREFIX.len()].copy_from_slice(&STINGER_CONN_PREFIX);
+            ch.send(&conn_req, 300)?;
+            let mut connected = None;
+            for _ in 0..max_reads {
+                std::thread::sleep(Duration::from_millis(20));
+                if let Ok(resp) = ch.receive(0xff, 200) {
+                    if let Some(c) = parse_stinger_conn(&resp) {
+                        connected = Some(c);
+                        break;
+                    }
+                }
+            }
+            match connected {
+                Some(false) => return Ok(Parsed::Offline),
+                None => return Err(UNAVAILABLE.into()),
+                Some(true) => {}
+            }
+            let mut batt_req = vec![0u8; flen];
+            batt_req[..STINGER_BATT_PREFIX.len()].copy_from_slice(&STINGER_BATT_PREFIX);
+            ch.send(&batt_req, 300)?;
+            for _ in 0..max_reads {
+                std::thread::sleep(Duration::from_millis(20));
+                if let Ok(resp) = ch.receive(0xff, 200) {
+                    if let Some(parsed) = parse_stinger_batt(&resp, hp_retry) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::AtkNearlink { report_id } => {
+            let mut dev = HidDevice::open(i)?;
+            const SEQ: u8 = 0x01;
+            let mut req = [0u8; 64];
+            req[0] = report_id;
+            req[1] = SEQ;
+            req[3] = 0x1a;
+            let resp = transact_any(&mut dev, &req, 450, |r| {
+                parse_atk_nearlink(r, report_id, SEQ, &req).is_some()
+            })
+            .ok_or(UNAVAILABLE)?;
+            parse_atk_nearlink(&resp, report_id, SEQ, &req).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::AtkHfdKeyboard => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 33];
+            req[..4].copy_from_slice(&[0x00, 0x02, 0x96, 0x24]);
+            let resp = transact_any(&mut dev, &req, 1000, |r| parse_atk_hfd_kb(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_atk_hfd_kb(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::XiaomiMouseM001 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 33];
+            req[2] = 0x16;
+            let resp = transact_any(&mut dev, &req, 600, |r| parse_xiaomi_m001(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_xiaomi_m001(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::DareuHsFeature { rid, target_slot } => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, 65)?;
+            let mut req = [0u8; 65];
+            req[..5].copy_from_slice(&[rid, target_slot, 0x03, 0x07, 0x80]);
+            for _ in 0..10 {
+                if ch.send(&req, 300).is_err() {
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+                std::thread::sleep(Duration::from_millis(60));
+                if let Ok(resp) = ch.receive(rid, 300) {
+                    if let Some(parsed) = parse_dareu_hs(&resp, rid, target_slot) {
+                        return Ok(parsed);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::BetopT9Passive => read_passive(i, parse_betop_t9),
+        ProtoKind::NinjutsoLegacy { compact } => {
+            let cable = i.product_id == 0xae11;
+            if matches!(i.product_id, 0xae1c | 0xae11) {
+                if let Ok(mut ch5) = feature::FeatureChannel::open_with_length(i, 32) {
+                    let mut req = [0u8; 32];
+                    req[..5].copy_from_slice(&[0x05, 0x15, 0x00, 0x00, 0x01]);
+                    if ch5.send(&req, 300).is_ok() {
+                        std::thread::sleep(Duration::from_millis(15));
+                        if let Ok(resp) = ch5.receive(0x05, 300) {
+                            if let Some(parsed) = parse_ninjutso_state(&resp, cable) {
+                                return Ok(parsed);
+                            }
+                        }
+                    }
+                }
+            }
+            let mut ch5 = feature::FeatureChannel::open_with_length(i, 32)?;
+            let mut profile = None;
+            for _ in 0..2 {
+                let mut req = [0u8; 32];
+                req[..8].copy_from_slice(&[0x05, 0x0d, 0x00, 0x00, 0x01, 0x00, 0x00, 0x16]);
+                ch5.send(&req, 300)?;
+                std::thread::sleep(Duration::from_millis(15));
+                let resp = ch5.receive(0x05, 300)?;
+                if resp.len() == 32 && resp[0] == 0x05 && resp[9] >= 1 {
+                    profile = Some(resp[9]);
+                    break;
+                }
+            }
+            let profile = profile.ok_or(UNAVAILABLE)?;
+            let flen = if compact { 74 } else { 704 };
+            let mut ch4 = feature::FeatureChannel::open_with_length(i, flen)?;
+            let mut req4 = vec![0u8; flen];
+            req4[..7].copy_from_slice(&[0x04, 0x26, 0x00, 0x00, 0x01, 0x00, profile]);
+            ch4.send(&req4, 300)?;
+            std::thread::sleep(Duration::from_millis(90));
+            let resp4 = ch4.receive(0x04, 400)?;
+            parse_ninjutso_settings(&resp4, compact).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::AjazzAj179Nlp => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[0] = 0x06;
+            req[1] = 0x05;
+            let resp = transact_any(&mut dev, &req, 400, |r| parse_ajazz_aj179_nlp(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_ajazz_aj179_nlp(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::LangtuM8Led { sxs_w910 } => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, 41)?;
+            if !sxs_w910 {
+                let _ = ch.receive(0x06, 200);
+            }
+            const SEQ: u8 = 0x01;
+            let mut req = [0u8; 41];
+            req[0] = 0x06;
+            if sxs_w910 {
+                req[2] = 0x01;
+                req[3] = 0x81;
+                req[4] = SEQ;
+                req[8] = 0x03;
+            } else {
+                req[3] = 0x81;
+                req[4] = SEQ;
+            }
+            ch.send(&req, 300)?;
+            std::thread::sleep(Duration::from_millis(if sxs_w910 { 50 } else { 300 }));
+            for _ in 0..(if sxs_w910 { 4 } else { 2 }) {
+                if let Ok(resp) = ch.receive(0x06, 250) {
+                    if resp.as_slice() != req.as_slice() {
+                        if let Some(parsed) = parse_langtu_m8led(&resp, sxs_w910, SEQ) {
+                            return Ok(parsed);
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::MachenikeL7Mix { cable } => {
+            let flen = usize::from(i.feature_len).clamp(21, 65);
+            let mut ch = feature::FeatureChannel::open_with_length(i, flen)?;
+            let mut req = vec![0u8; flen];
+            req[0] = 0x51;
+            req[1] = 0x06;
+            ch.send(&req, 300)?;
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(40));
+                if let Ok(resp) = ch.receive(0x51, 250) {
+                    if let Some(parsed) = parse_machenike_l7_mix(&resp, cable) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::LunafuryXvi => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, 65)?;
+            let mut req = [0u8; 65];
+            req[..7].copy_from_slice(&[0x00, 0x00, 0x00, 0x02, 0x02, 0x00, 0x83]);
+            ch.send(&req, 300)?;
+            std::thread::sleep(Duration::from_millis(50));
+            for attempt in 0..8 {
+                if let Ok(resp) = ch.receive(0x00, 200) {
+                    if let Some(parsed) = parse_lunafury_xvi(&resp) {
+                        return Ok(parsed);
+                    }
+                    let status = if resp.len() == 65 { resp[1] } else { resp.first().copied().unwrap_or(0) };
+                    if attempt == 3 && status > 0xa1 {
+                        let _ = ch.send(&req, 300);
+                        std::thread::sleep(Duration::from_millis(50));
+                        continue;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(35));
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::DarmosharkM3Telink => {
+            let mut dev = HidDevice::open_read_only(i)?;
+            let mut ch = feature::FeatureChannel::open_with_length(i, 21)?;
+            let mut req = [0u8; 21];
+            req[..3].copy_from_slice(&[0x51, 0x0c, 0x02]);
+            ch.send(&req, 300)?;
+            let deadline = Instant::now() + Duration::from_millis(1500);
+            for _ in 0..24 {
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else { break; };
+                let Some(frame) = dev.read_report(left.as_millis().clamp(1, 200) as u32) else { continue; };
+                if let Some(parsed) = parse_darmoshark_m3_telink(&frame) {
+                    return Ok(parsed);
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::Ikbc1a81 => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, 8)?;
+            let resp = ch.receive(0x06, 300)?;
+            parse_ikbc_1a81(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::IkfLinkCodec => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[..12].copy_from_slice(&[
+                0x02, 0x55, 0x80, 0x00, 0x06, 0x00, 0xff, 0x00, 0x02, 0xfa, 0x0c, 0xaa,
+            ]);
+            let resp = transact_any(&mut dev, &req, 800, |r| parse_ikf_linkcodec(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_ikf_linkcodec(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::AkkoYzw => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, 65)?;
+            let mut mode_req = [0u8; 65];
+            mode_req[1] = 0xfd;
+            ch.send(&mode_req, 300)?;
+            let mut mode_ok = false;
+            for _ in 0..4 {
+                std::thread::sleep(Duration::from_millis(20));
+                if let Ok(resp) = ch.receive(0x00, 200) {
+                    if strip_unnumbered_65(&resp).is_some_and(|p| p[0] == 0xaa && p[1] == 0x55) {
+                        mode_ok = true;
+                        break;
+                    }
+                }
+            }
+            if !mode_ok {
+                return Err(UNAVAILABLE.into());
+            }
+            let mut bat_req = [0u8; 65];
+            bat_req[1] = 0xfb;
+            ch.send(&bat_req, 300)?;
+            for _ in 0..4 {
+                std::thread::sleep(Duration::from_millis(20));
+                if let Ok(resp) = ch.receive(0x00, 200) {
+                    if let Some(parsed) = parse_akko_yzw_batt(&resp) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::DarkrimShadow => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 65];
+            req[..15].copy_from_slice(&[
+                0x00, 0xfe, 0x00, 0x10, 0x00, 0x02, 0x00, 0x00, 0x03, 0x00, 0x09, 0x01, 0x00, 0xe2, 0x3c,
+            ]);
+            let resp = transact_any(&mut dev, &req, 800, |r| parse_darkrim_shadow(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_darkrim_shadow(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::VgnZhou55 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[..3].copy_from_slice(&[0x55, 0x65, 0x01]);
+            let resp = transact_any(&mut dev, &req, 800, |r| parse_vgn_zhou_55(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_vgn_zhou_55(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::BloodyR72Direct => {
+            let mut dev = HidDevice::open_read_only(i)?;
+            let mut ch = feature::FeatureChannel::open_with_length(i, 9)?;
+            let req = [0x00u8, 0x8b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x74];
+            ch.send(&req, 300)?;
+            let deadline = Instant::now() + Duration::from_millis(600);
+            for _ in 0..24 {
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else { break; };
+                let Some(frame) = dev.read_report(left.as_millis().clamp(1, 50) as u32) else { continue; };
+                if let Some(parsed) = parse_bloody_r72_direct(&frame) {
+                    return Ok(parsed);
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::VgnV4Direct => {
+            let mut dev = HidDevice::open(i)?;
+            let req = build_vgn_v4_req(0x09);
+            let resp = transact_any(&mut dev, &req, 800, |r| parse_vgn_v4_direct(r, 0x09).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_vgn_v4_direct(&resp, 0x09).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::PmoRdrKeyboard => {
+            let mut dev = HidDevice::open(i)?;
+            let report_len = usize::from(i.output_len);
+            let payload_len = report_len - 1;
+            let build = |cmd: u8, len: u8| {
+                let mut req = vec![0u8; report_len];
+                req[1] = 0xaa;
+                req[2] = cmd;
+                req[5] = if report_len == 33 { len.min(26) } else { len };
+                req
+            };
+            let start_req = build(0x10, 56);
+            transact_any(&mut dev, &start_req, 600, |r| parse_pmo_rdr_reply(r, 0x10, payload_len).is_some())
+                .ok_or(UNAVAILABLE)?;
+            let bat_req = build(0x30, 24);
+            let bat_res = transact_any(&mut dev, &bat_req, 600, |r| {
+                parse_pmo_rdr_batt(r, payload_len).is_some()
+            })
+            .and_then(|r| parse_pmo_rdr_batt(&r, payload_len));
+            let stop_req = build(0x11, 56);
+            let _ = dev.write_output(&stop_req, 100);
+            bat_res.ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::AulaV5Pro => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 33];
+            req[..5].copy_from_slice(&[0x00, 0x0a, 0xaa, 0xff, 0xdd]);
+            req[32] = 0x6f;
+            let resp = transact_any(&mut dev, &req, 450, |r| parse_aula_v5_pro(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_aula_v5_pro(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::DailingG4 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 65];
+            req[..4].copy_from_slice(&[0x00, 0x55, 0x65, 0x01]);
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_dailing_g4(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_dailing_g4(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::SavageTr50 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[..3].copy_from_slice(&[0x02, 0x12, 0x01]);
+            req[62] = 0x71;
+            req[63] = 0x12;
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_savage_tr50(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_savage_tr50(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::VgnKing => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[..9].copy_from_slice(&[0x20, 0x11, 0x00, 0x28, 0x01, 0x00, 0x01, 0x00, 0x08]);
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_vgn_king(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_vgn_king(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::Ajazz997c => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 65];
+            req[..9].copy_from_slice(&[0x20, 0x11, 0x64, 0x29, 0x01, 0x00, 0x01, 0x00, 0x08]);
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_ajazz_997c(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_ajazz_997c(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::BytechUni21 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 21];
+            req[..6].copy_from_slice(&[0x08, 0x02, 0x00, 0x00, 0x00, 0xf5]);
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_bytech_uni_status(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_bytech_uni_status(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::ScyroxV12 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[0] = 0x08;
+            req[1] = 0x2e;
+            req[63] = 0x36;
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_scyrox_v12(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_scyrox_v12(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::MicLinkAiMouse => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req1 = [0u8; 33];
+            req1[..5].copy_from_slice(&[0x0c, 0x4d, 0x04, 0x61, 0x4c]);
+            transact_any(&mut dev, &req1, 400, |r| {
+                r.len() == 33 && r[0] == 0x0c && r[1] == 0x4d && r[3] == 0x61 && r != req1.as_slice()
+            })
+            .ok_or(UNAVAILABLE)?;
+            let mut req2 = [0u8; 33];
+            req2[..5].copy_from_slice(&[0x0c, 0x4d, 0x04, 0x69, 0x4c]);
+            let resp = transact_any(&mut dev, &req2, 400, |r| parse_miclink_aimouse(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_miclink_aimouse(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::Nut108SignalRgb => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req1 = [0u8; 33];
+            req1[1] = 0x28;
+            transact_any(&mut dev, &req1, 400, |r| {
+                strip_unnumbered_33(r).is_some_and(|p| p[0] == 0x28 && p[1] == 0x02 && p[2..].iter().all(|&b| b == 0))
+            })
+            .ok_or(UNAVAILABLE)?;
+            let mut req2 = [0u8; 33];
+            req2[1] = 0x2e;
+            let resp = transact_any(&mut dev, &req2, 400, |r| parse_nut108_signalrgb(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_nut108_signalrgb(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::MchoseK99Usb => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 65];
+            req[..6].copy_from_slice(&[0x00, 0x55, 0x05, 0x00, 0x38, 0x38]);
+            let resp = transact_any(&mut dev, &req, 450, |r| parse_mchose_k99_usb(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_mchose_k99_usb(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::MchoseFeat520 { is_g87 } => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, 520)?;
+            let mut req = [0u8; 520];
+            req[..7].copy_from_slice(&[0x06, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02]);
+            ch.send(&req, 300)?;
+            std::thread::sleep(Duration::from_millis(30));
+            let resp = ch.receive(0x06, 300)?;
+            parse_mchose_feat520(&resp, is_g87).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::UluReload => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 17];
+            req[0] = 0x08;
+            req[1] = 0x04;
+            req[16] = 0x49;
+            let resp = transact_any(&mut dev, &req, 450, |r| parse_ulu_reload(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_ulu_reload(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::HecateMax { report_id } => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = vec![0u8; usize::from(i.output_len).clamp(5, 512)];
+            req[..5].copy_from_slice(&[report_id, 0x35, 0xbb, 0x01, 0x00]);
+            let resp = transact_any(&mut dev, &req, 450, |r| parse_hecate_max(r, report_id).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_hecate_max(&resp, report_id).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::HecateGx03Tws => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = vec![0u8; usize::from(i.output_len).clamp(5, 512)];
+            req[..5].copy_from_slice(&[0xd0, 0x35, 0xbb, 0x01, 0x00]);
+            let resp = transact_any(&mut dev, &req, 450, |r| parse_hecate_gx03_tws(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_hecate_gx03_tws(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::EdifierHaloSpaceEc => {
+            let mut dev = HidDevice::open(i)?;
+            let out_len = usize::from(i.output_len).clamp(64, 512);
+            let mode_req = build_edifier_ec_req(0x65, out_len);
+            let enc_mode = transact_any(&mut dev, &mode_req, 180, |r| {
+                parse_edifier_ec_enc_mode(r).is_some()
+            })
+            .and_then(|r| parse_edifier_ec_enc_mode(&r))
+            .unwrap_or(0x10);
+            for cmd in [0xf2u8, 0xd0] {
+                let req = build_edifier_ec_req(cmd, out_len);
+                if let Some(resp) = transact_any(&mut dev, &req, 450, |r| {
+                    parse_edifier_ec_batt(r, enc_mode).is_some()
+                }) {
+                    if let Some(parsed) = parse_edifier_ec_batt(&resp, enc_mode) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::HyperxCloud3 => {
+            let mut dev = HidDevice::open(i)?;
+            let send_cmd = |dev: &mut HidDevice, cmd: u8| -> bool {
+                let mut req = vec![0u8; usize::from(i.output_len).max(62)];
+                req[0] = 0x66;
+                req[1] = cmd;
+                if i.output_len >= 62 && dev.write_output(&req, 300) {
+                    return true;
+                }
+                if i.feature_len >= 62 {
+                    let mut freq = vec![0u8; usize::from(i.feature_len).max(62)];
+                    freq[0] = 0x66;
+                    freq[1] = cmd;
+                    if let Ok(mut ch) = feature::FeatureChannel::open_with_length(i, freq.len()) {
+                        return ch.send(&freq, 300).is_ok();
+                    }
+                }
+                false
+            };
+            if !send_cmd(&mut dev, 0x89) {
+                return Err(UNAVAILABLE.into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            let deadline = Instant::now() + Duration::from_millis(800);
+            let mut pct = None;
+            let mut saw_offline = false;
+            for _ in 0..16 {
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else { break; };
+                let Some(frame) = dev.read_report(left.as_millis().clamp(1, 200) as u32) else {
+                    break;
+                };
+                match parse_hyperx_cloud3_batt(&frame) {
+                    Some(Ok(level)) => {
+                        pct = Some(level);
+                        break;
+                    }
+                    Some(Err(())) => saw_offline = true,
+                    None => {}
+                }
+            }
+            let Some(level) = pct else {
+                return if saw_offline {
+                    Ok(Parsed::Offline)
+                } else {
+                    Err(UNAVAILABLE.into())
+                };
+            };
+            let mut chg = None;
+            if send_cmd(&mut dev, 0x8a) {
+                std::thread::sleep(Duration::from_millis(100));
+                let chg_deadline = Instant::now() + Duration::from_millis(450);
+                for _ in 0..8 {
+                    let Some(left) = chg_deadline.checked_duration_since(Instant::now()) else {
+                        break;
+                    };
+                    let Some(frame) = dev.read_report(left.as_millis().clamp(1, 150) as u32) else {
+                        break;
+                    };
+                    if let Some(c) = parse_hyperx_cloud3_chg(&frame) {
+                        chg = Some(c);
+                        break;
+                    }
+                }
+            }
+            Ok(exact_battery(level, chg, None))
+        }
+        ProtoKind::HyperxFlightS { cloud2_kingston } => {
+            const PREFIX: [u8; 16] = [
+                0x06, 0x00, 0x02, 0x00, 0x9a, 0x00, 0x00, 0x68,
+                0x4a, 0x8e, 0x0a, 0x00, 0x00, 0x00, 0xbb, 0x02,
+            ];
+            let mut dev = HidDevice::open(i)?;
+            let mut req = vec![0u8; usize::from(i.output_len).clamp(16, 512)];
+            req[..PREFIX.len()].copy_from_slice(&PREFIX);
+            let resp = transact_any(&mut dev, &req, 900, |r| {
+                parse_hyperx_flight_s(r, cloud2_kingston).is_some()
+            })
+            .ok_or(UNAVAILABLE)?;
+            parse_hyperx_flight_s(&resp, cloud2_kingston).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::EightBitDoDinput => read_passive(i, parse_eightbitdo_dinput),
+        ProtoKind::EightBitDoUltimate2Dongle => {
+            let mut dev = HidDevice::open(i)?;
+            let out_len = usize::from(i.output_len).clamp(8, 64);
+            let mut type_req = vec![0u8; out_len];
+            type_req[..4].copy_from_slice(&[0x81, 0x04, 0x00, 0x01]);
+            let type_resp = transact_any(&mut dev, &type_req, 500, |r| {
+                parse_eightbitdo_u2_type(r).is_some()
+            })
+            .ok_or(UNAVAILABLE)?;
+            if parse_eightbitdo_u2_type(&type_resp) != Some(0x6013) {
+                return Err(UNAVAILABLE.into());
+            }
+            let mut bat_req = vec![0u8; out_len];
+            bat_req[..7].copy_from_slice(&[0x81, 0x04, 0x21, 0x01, 0x00, 0x00, 0x06]);
+            let bat_resp = transact_any(&mut dev, &bat_req, 500, |r| {
+                parse_eightbitdo_u2_batt(r).is_some()
+            })
+            .ok_or(UNAVAILABLE)?;
+            parse_eightbitdo_u2_batt(&bat_resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::AtkHoltekF0 => {
+            let mut dev = HidDevice::open_read_only(i)?;
+            let mut ch = feature::FeatureChannel::open_with_length(i, 9)?;
+            let req = [0x00, 0x82, 0, 0, 0, 0, 0, 0, 0];
+            ch.send(&req, 300)?;
+            let deadline = Instant::now() + Duration::from_millis(1000);
+            for _ in 0..32 {
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else { break; };
+                let Some(frame) = dev.read_report(left.as_millis().clamp(1, 200) as u32) else {
+                    continue;
+                };
+                if let Some(parsed) = parse_atk_holtek_f0(&frame) {
+                    return Ok(parsed);
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::AstroA50Gen4 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut st_req = [0u8; 64];
+            st_req[0] = 0x02;
+            st_req[1] = 0x54;
+            let st_resp = transact_any(&mut dev, &st_req, 600, |r| {
+                parse_astro_a50_gen4_linked(r).is_some()
+            })
+            .ok_or(UNAVAILABLE)?;
+            if parse_astro_a50_gen4_linked(&st_resp) != Some(true) {
+                return Ok(Parsed::Offline);
+            }
+            let mut bat_req = [0u8; 64];
+            bat_req[0] = 0x02;
+            bat_req[1] = 0x7c;
+            let bat_resp = transact_any(&mut dev, &bat_req, 600, |r| {
+                parse_astro_a50_gen4_batt(r).is_some()
+            })
+            .ok_or(UNAVAILABLE)?;
+            parse_astro_a50_gen4_batt(&bat_resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::SteelSeriesRivalMouse { cmd } => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = vec![0u8; usize::from(i.output_len).clamp(64, 65)];
+            req[1] = cmd;
+            if cmd == 0xaa {
+                req[2] = 0x01;
+            }
+            let resp = transact_any(&mut dev, &req, 450, |r| parse_ss_rival_mouse(r, cmd).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_ss_rival_mouse(&resp, cmd).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::RapooVt9Feature2A => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, usize::from(i.feature_len))?;
+            let resp = ch.receive(0x2a, 300)?;
+            parse_rapoo_vt9_feature2a(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::RapooVt9Passive => read_passive(i, parse_rapoo_vt9_passive),
+        ProtoKind::RapooV700Passive => read_passive(i, parse_rapoo_v700_passive),
     }
 }
 
@@ -4620,7 +7995,7 @@ mod tests {
         assert_eq!(parse_rog_pelta_charge(&pelta), Some(true));
 
         assert_eq!(
-            parse_jabra_gnp(&[0x05, 0x00, 0x04, 0x20, 0xc8, 0x12, 0x02, 0x01, 86], 0x20),
+            parse_jabra_gnp(&[0x05, 0x00, 0x04, 0x20, 0xc8, 0x12, 0x02, 0x01, 86], 0x04, 0x20),
             Some(exact_battery(86, Some(true), None))
         );
 
@@ -4755,5 +8130,492 @@ mod tests {
         telink_12[10] = 88;
         telink_12[11] = 0x01;
         assert_eq!(parse_keychron_telink(&telink_12), Some(exact_battery(88, Some(true), None)));
+    }
+
+    #[test]
+    fn incremental_readonly_families_parse_strictly_and_keep_existing_backends_isolated() {
+        // 1. Logitech G325 LIGHTSPEED
+        let mut g325 = [0u8; 64];
+        g325[0] = 0x50; g325[1] = 0x23; g325[2] = 0x0b; g325[5] = 0x10; g325[9] = 0x07;
+        g325[12] = 78; g325[13] = 0x02;
+        assert_eq!(parse_logi_g325(&g325), Some(exact_battery(78, Some(true), None)));
+        g325[13] = 0x01;
+        assert_eq!(parse_logi_g325(&g325), Some(exact_battery(78, Some(false), None)));
+        g325[12] = 0;
+        assert!(parse_logi_g325(&g325).is_none());
+
+        // 2. 华为星跃鼠标 GT 竞技版（CD28S）
+        let mut cd28s = [0u8; 64];
+        cd28s[0] = 0x05; cd28s[3] = 0x1a; cd28s[7] = 0x00; cd28s[8] = 84; cd28s[9] = 0x00;
+        assert_eq!(parse_huawei_cd28s(&cd28s), Some(exact_battery(84, Some(false), None)));
+        cd28s[9] = 0x01;
+        assert_eq!(parse_huawei_cd28s(&cd28s), Some(exact_battery(84, Some(true), None)));
+        cd28s[8] = 0;
+        assert_eq!(parse_huawei_cd28s(&cd28s), Some(Parsed::Offline));
+        cd28s[7] = 0xfe; cd28s[8] = 50;
+        assert!(parse_huawei_cd28s(&cd28s).is_none());
+
+        // 3. Alienware AW610M
+        let mut aw = [0u8; 65];
+        aw[1] = 0xc0; aw[2] = 0x0a; aw[3] = 0x04; aw[7] = 0x01; aw[11] = 65;
+        assert_eq!(parse_alienware_aw610m(&aw), Some(exact_battery(65, Some(true), None)));
+        aw[7] = 0x02;
+        assert!(parse_alienware_aw610m(&aw).is_none());
+
+        // 4. AJAZZ AJ200 / AUSDOM 363C
+        let mut aj = [0u8; 64];
+        aj[0] = 0x0a; aj[1] = 0x13; aj[3] = 0x00; aj[17] = 0x01; aj[18] = 91; aj[20] = 0x01;
+        assert_eq!(parse_ajazz_hechi_363c(&aj), Some(exact_battery(91, None, None)));
+        aj[20] = 0x00;
+        assert_eq!(parse_ajazz_hechi_363c(&aj), Some(exact_battery(91, Some(true), None)));
+        aj[18] = 0x00;
+        assert_eq!(parse_ajazz_hechi_363c(&aj), Some(Parsed::Offline));
+
+        // 5. SKN Ultra-Link 8K / VGN 蜻蜓 3 Turbo
+        let mut skn_b4 = [0u8; 64];
+        skn_b4[0] = 0xb4; skn_b4[1] = 0x06; skn_b4[20] = 0x80 | 64;
+        assert_eq!(parse_skn_ultralink_8k(&skn_b4), Some(exact_battery(64, Some(true), None)));
+        let mut skn_b6 = [0u8; 64];
+        skn_b6[0] = 0xb6; skn_b6[1] = 0xe2; skn_b6[3] = 0x01; skn_b6[4] = 0x00; skn_b6[5] = 43;
+        assert_eq!(parse_skn_ultralink_8k(&skn_b6), Some(exact_battery(43, Some(false), None)));
+        skn_b6[3] = 0x00;
+        assert_eq!(parse_skn_ultralink_8k(&skn_b6), Some(Parsed::Offline));
+
+        // 6. 狼蛛 AULA X5 / 昆仑 L5（确保 38A6:28FD 仍归 aula_l9 独占）
+        let mut x5_link = [0u8; 64];
+        x5_link[0] = 0x0a; x5_link[1] = 0xd0; x5_link[4] = 0x01;
+        assert_eq!(parse_aula_x5_link(&x5_link), Some(true));
+        let mut x5_bat = [0u8; 64];
+        x5_bat[0] = 0x0a; x5_bat[1] = 0x81; x5_bat[17] = 0x00; x5_bat[18] = 55;
+        assert_eq!(parse_aula_x5_battery(&x5_bat), Some(exact_battery(55, Some(false), None)));
+        assert!(match_entry(&iface(0x38a6, 0x28fd, 0xffa8, 0x0002, 1, (64, 64, 0))).is_none());
+        assert_eq!(
+            match_entry(&iface(0x38a6, 0x28f9, 0xffa8, 0x0002, 1, (64, 64, 0))).map(|e| e.name),
+            Some("AULA X5")
+        );
+
+        // 7. 狼蛛 38A6 无线耳机家族
+        let mut hs = [0u8; 64];
+        hs[0] = 0x55; hs[1] = 0x65; hs[2] = 72; hs[3] = 0x02;
+        assert_eq!(parse_aula_headset_55(&hs), Some(exact_battery(72, Some(false), None)));
+        hs[3] = 0x03;
+        assert_eq!(parse_aula_headset_55(&hs), Some(exact_battery(72, Some(true), None)));
+        hs[2] = 100; hs[3] = 0x04;
+        assert_eq!(parse_aula_headset_55(&hs), Some(exact_battery(100, Some(true), None)));
+        hs[3] = 0x1a;
+        assert_eq!(parse_aula_headset_55(&hs), Some(Parsed::Offline));
+
+        // 8. Royal Kludge MG6 Pro
+        let mut mg6 = [0u8; 65];
+        mg6[1] = 0x01; mg6[2] = 0x01; mg6[3] = 0x02; mg6[4] = 0x10; mg6[7] = 88; mg6[8] = 0x00; mg6[11] = 0x01;
+        assert_eq!(parse_rk_mg6(&mg6), Some(exact_battery(88, Some(true), None)));
+        mg6[4] = 0x00;
+        assert_eq!(parse_rk_mg6(&mg6), Some(Parsed::Offline));
+
+        // 9. LEOBOG GM5 SE（被动监听）
+        assert_eq!(parse_leobog_gm5_se(&[0x09, 67, 0, 0, 0, 0, 0, 0, 0]), Some(exact_battery(67, None, None)));
+        assert_eq!(parse_leobog_gm5_se(&[0x09, 0, 0, 0, 0, 0, 0, 0, 0]), Some(Parsed::Offline));
+        assert!(parse_leobog_gm5_se(&[0x09, 67, 0]).is_none());
+
+        // 10. CHERRY XTRFY M50 Wireless
+        let mut m50 = [0u8; 64];
+        m50[0] = 0xa1; m50[1] = 0x02; m50[20] = 0x02; m50[21] = 0x25; m50[22] = 52;
+        assert_eq!(parse_cherry_m50(&m50), Some(exact_battery(52, None, None)));
+        assert_eq!(
+            match_entry(&iface(0x046a, 0x01d3, 0xffa0, 0x0002, 1, (64, 64, 0))).map(|e| e.name),
+            Some("CHERRY XTRFY M50 Wireless")
+        );
+        // 362D:D028 FFC1 归 SKN，不与 362D FF0A Darmoshark 冲突。
+        assert_eq!(
+            match_entry(&iface(0x362d, 0xd028, 0xffc1, 0x0001, 1, (64, 64, 0))).map(|e| e.name),
+            Some("SKN Ultra-Link 8K")
+        );
+        assert_eq!(
+            match_entry(&iface(0x362d, 0xd028, 0xff0a, 0x0001, 1, (64, 64, 0))).map(|e| e.name),
+            Some("Darmoshark Wireless Mouse")
+        );
+    }
+
+    #[test]
+    fn batch2_upstream_families_parse_strictly_and_do_not_collide_with_dedicated_backends() {
+        // 1. ASUS ROG 无线键盘（Falchion offset=10；Azoth/Scope offset=5；0x1A85 仍由 rog_keyboard 独占）
+        let mut rog_f = [0u8; 65];
+        rog_f[1] = 0x12; rog_f[2] = 0x01; rog_f[9] = 0x01; rog_f[11] = 74;
+        assert_eq!(parse_asus_rog_kb(&rog_f, 10), Some(exact_battery(74, Some(true), None)));
+        let mut rog_a = [0u8; 65];
+        rog_a[1] = 0x12; rog_a[2] = 0x01; rog_a[6] = 88; rog_a[9] = 0x00;
+        assert_eq!(parse_asus_rog_kb(&rog_a, 5), Some(exact_battery(88, Some(false), None)));
+        rog_a[6] = 0xff;
+        assert_eq!(parse_asus_rog_kb(&rog_a, 5), Some(Parsed::Offline));
+        assert!(match_entry(&iface(0x0b05, 0x1a85, 0xff00, 0x0001, 1, (65, 65, 0))).is_none());
+
+        // 2. 雷蛇 FF14 耳机（PC / Xbox）与 BlackShark V3 X Feature
+        let mut rz = [0u8; 64];
+        rz[0] = 0x02; rz[1] = 0x02; rz[2] = 0x60; rz[9] = 0x80; rz[10] = 0x21; rz[11] = 0x01; rz[12] = 0x01; rz[13] = 74;
+        rz[62] = xor_slice(&rz[..62]);
+        assert_eq!(parse_razer_ff14_headset(&rz, 0x80, false), Some(exact_battery(74, None, None)));
+        let mut rz_xb = [0u8; 64];
+        rz_xb[0] = 0x02; rz_xb[1] = 0x02; rz_xb[2] = 0x60; rz_xb[6] = 0x04; rz_xb[9] = 0x80; rz_xb[10] = 0x21; rz_xb[13] = 63;
+        rz_xb[62] = xor_slice(&rz_xb[..62]);
+        assert_eq!(parse_razer_ff14_headset(&rz_xb, 0x80, true), Some(exact_battery(63, None, None)));
+        let mut v3x = [0u8; 64];
+        v3x[0] = 0x07; v3x[1] = 0x02; v3x[2] = 0x03; v3x[7] = 0x07; v3x[8] = 0x80; v3x[10] = 81;
+        v3x[62] = xor_slice(&v3x[3..62]);
+        assert_eq!(parse_razer_bs_v3x(&v3x), Some(exact_battery(81, None, None)));
+        assert!(match_entry(&iface(0x1532, 0x056c, 0xff14, 0x0001, 3, (64, 64, 0))).is_none());
+
+        // 3. CHERRY FF1C（01E0 仍归 cherry 后端独占）
+        let mut gate = [0u8; 64];
+        gate[0] = 0x04; gate[3] = 0xaa; gate[8] = 0xff;
+        assert_eq!(parse_ff1c_gate_online(&gate), Some(true));
+        let mut ch = [0u8; 64];
+        ch[0] = 0x04; ch[1] = 0x20; ch[3] = 0x1a; ch[8] = 92; ch[9] = 0x01;
+        assert_eq!(parse_cherry_ff1c(&ch, 0x1a, true), Some(exact_battery(92, Some(true), None)));
+        assert!(match_entry(&iface(0x046a, 0x01e0, 0xff1c, 0x0092, 1, (64, 64, 0))).is_none());
+
+        // 4. 西伯利亚 36F9（F002 仍归 xiberia 后端独占）
+        let mut xb = [0u8; 64];
+        xb[0] = 0x55; xb[1] = 0x65; xb[2] = 0x00; xb[3] = 79;
+        assert_eq!(parse_xiberia_55(&xb), Some(exact_battery(79, None, None)));
+        assert!(match_entry(&iface(0x36f9, 0xf002, 0xff90, 0x0001, 1, (64, 64, 0))).is_none());
+
+        // 5. VGN LDMS（33B + 64B）
+        let mut ld33 = [0u8; 33];
+        ld33[..4].copy_from_slice(&[0xa0, 0x02, 0x25, 85]);
+        assert_eq!(parse_vgn_ldms(&ld33), Some(exact_battery(85, None, None)));
+        let mut ld64 = [0u8; 64];
+        ld64[..4].copy_from_slice(&[0xa1, 0x02, 0x25, 100]);
+        assert_eq!(parse_vgn_ldms(&ld64), Some(exact_battery(100, None, None)));
+
+        // 6. SAVAGE SG / IPI 雾 / 攻击鲨 X98 / EWEADN Beiyin
+        let mut sg = [0u8; 65];
+        sg[1] = 0x8b; sg[2] = 66;
+        assert_eq!(parse_savage_sg(&sg), Some(exact_battery(66, None, None)));
+        let mut uni = [0u8; 64];
+        uni[..10].copy_from_slice(&[0x08, 0x02, 0x00, 0x00, 0x04, 0x01, 0x01, 0x1f, 0x00, 0xd0]);
+        assert_eq!(parse_bytech_uni_status(&uni), Some(exact_battery(31, Some(false), None)));
+        let mut lt = [0u8; 65];
+        lt[1..7].copy_from_slice(&[0xaa, 0x55, 0xcc, 0x33, 0x0e, 77]);
+        assert_eq!(parse_langtu_aa55(&lt), Some(exact_battery(77, None, None)));
+        assert!(match_entry(&iface(0x1a2c, 0x8fff, 0xff02, 0x0002, 1, (65, 65, 0))).is_none());
+        let mut ew = [0u8; 64];
+        ew[..7].copy_from_slice(&[0x03, 0x50, 0x00, 0x0b, 0x02, 0x01, 0x80 | 73]);
+        assert_eq!(parse_eweadn_beiyin(&ew), Some(exact_battery(73, Some(true), None)));
+        assert!(match_entry(&iface(0x372e, 0x1026, 0xff00, 0x0001, 1, (0, 0, 64))).is_none());
+
+        // 7. 机械师 L7 Air / Keychron Nape Pro / Raigor B5 / HS6219 / 杜伽 K330W / Bytech 916
+        let mut l7 = [0u8; 64];
+        l7[0] = 0x04; l7[3] = 0x1a; l7[8] = 61; l7[9] = 0x01;
+        assert_eq!(parse_machenike_l7_air(&l7), Some(exact_battery(61, Some(true), None)));
+        let mut nape = [0u8; 33];
+        nape[1..5].copy_from_slice(&[0xa7, 0x31, 58, 0x01]);
+        assert_eq!(parse_keychron_nape_pro(&nape), Some(exact_battery(58, Some(true), None)));
+        assert_eq!(parse_raigor_b5(&[0xb5, 0x67, 0, 0, 0, 0, 0, 49]), Some(exact_battery(49, None, None)));
+        assert_eq!(parse_raigor_b5(&[0xb5, 0x05, 0x94, 0x04, 0, 0, 52, 0]), Some(exact_battery(52, None, None)));
+        let mut hs = [0u8; 32];
+        hs[0] = 0x0e; hs[1] = 0x20; hs[8] = 0x80 | 44; hs[9] = 0x80;
+        assert_eq!(parse_hs6219(&hs), Some(exact_battery(44, Some(true), None)));
+        let mut k330 = [0u8; 65];
+        k330[1..10].copy_from_slice(&[0x83, 0x07, 0xe3, 0x10, 0xc1, 0x01, 0x00, 0x01, 90]);
+        assert_eq!(parse_durgod_k330w(&k330), Some(exact_battery(90, None, None)));
+        let mut b916 = [0u8; 520];
+        b916[..10].copy_from_slice(&[0x09, 0x87, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 100, 0x11]);
+        assert_eq!(parse_bytech_916(&b916, true), Some(exact_battery(100, Some(true), None)));
+        assert_eq!(parse_bytech_916(&b916, false), Some(exact_battery(100, None, None)));
+        assert_eq!(
+            match_entry(&iface(0x12ba, 0x0035, 0xff01, 0x0020, 1, (8, 0, 0))).map(|e| e.name),
+            Some("Sony Wireless Stereo Headset (Gold)")
+        );
+    }
+
+    #[test]
+    fn batch3_upstream_providers_parse_strictly_and_do_not_collide() {
+        // 1. 复用模板与 Jabra addr=0x08 / Nova Pro Omni 离线态
+        assert_eq!(
+            parse_jabra_gnp(&[0x05, 0x00, 0x08, 0x20, 0xc8, 0x12, 0x02, 0x00, 91], 0x08, 0x20),
+            Some(exact_battery(91, Some(false), None))
+        );
+        let mut omni_off = [0u8; 64];
+        omni_off[0] = 0x01; omni_off[1] = 0xb0; omni_off[6] = 50; omni_off[15] = 0x01;
+        assert_eq!(parse_ss_nova_elite(&omni_off), Some(Parsed::Offline));
+        assert_eq!(
+            match_entry(&iface(0x3329, 0x4b29, 0xff13, 0x0001, 5, (64, 64, 0))).map(|e| e.name),
+            Some("Audeze Maxwell 2")
+        );
+        assert_eq!(
+            match_entry(&iface(0x0b05, 0x1afa, 0xff00, 0x0001, 3, (64, 64, 0))).map(|e| e.name),
+            Some("ASUS ROG Delta II")
+        );
+        assert_eq!(
+            match_entry(&iface(0x373b, 0x1196, 0xffa0, 0x0002, 1, (64, 64, 0))).map(|e| e.name),
+            Some("ATK A9 PRO MAX 8K")
+        );
+        assert_eq!(
+            match_entry(&iface(0x391d, 0x1a20, 0xffc1, 0x0001, 1, (64, 64, 0))).map(|e| e.name),
+            Some("VGN 蜻蜓 3 Turbo")
+        );
+        // 避开已有独立后端（ATK A87 PRO 373B:111F / Lunafury 373E:0032 & 0054）
+        assert!(match_entry(&iface(0x373b, 0x111f, 0xff60, 0x0061, 1, (33, 33, 0))).is_none());
+        assert!(match_entry(&iface(0x373e, 0x0032, 0xffa0, 0x0001, 1, (0, 0, 65))).is_none());
+        assert!(match_entry(&iface(0x373e, 0x0054, 0xffa0, 0x0001, 1, (0, 0, 65))).is_none());
+
+        // 2. Sony INZONE Mouse-A / Logitech Centurion 0x50 / F2 / HyperX Stinger Core
+        let mut sz = [0u8; 65];
+        sz[1..6].copy_from_slice(&[0xa0, 0x03, 0x00, 0x01, 0xcc]);
+        assert_eq!(parse_sony_inzone_rf(&sz), Some(true));
+        sz[2] = 0x04; sz[5] = 0x02;
+        assert_eq!(parse_sony_inzone_batt(&sz), Some(70));
+        sz[2] = 0x09; sz[5] = 0x01;
+        assert_eq!(parse_sony_inzone_charge(&sz), Some(true));
+        assert_eq!(parse_centurion50_batt(&[78, 0, 1]), Some(exact_battery(78, Some(true), None)));
+        let mut f2 = [0u8; 24];
+        f2[0] = 0xf2; f2[16] = 0x04; f2[17] = 0x0b; f2[18] = 66; f2[20] = 0x02;
+        assert_eq!(
+            parse_logi_f2_reply(&f2, 0x04, 0).and_then(Result::ok).and_then(parse_logi_f2_batt),
+            Some(exact_battery(66, Some(true), None))
+        );
+        let mut st = [0u8; 64];
+        st[0] = 0xff; st[1] = 0x12; st[2] = 0x05; st[9] = 0x03;
+        st[11..13].copy_from_slice(&3839i16.to_le_bytes());
+        assert_eq!(parse_stinger_batt(&st, true), Some(estimated_battery(60, Some(false))));
+        let mut cc = [0u8; 64];
+        cc[0] = 0xff; cc[1] = 0x12; cc[3] = 0xfe;
+        assert_eq!(parse_cloud_core_batt(&cc), Some(Parsed::Offline));
+
+        // 3. ATK NearLink / ATK HFD / 小米 4 Pro / 达尔优 HS / 北通宙斯 2 / Ninjutso Legacy
+        let mut nl_req = [0u8; 64];
+        nl_req[0] = 0x05; nl_req[1] = 0x01; nl_req[3] = 0x1a;
+        let mut nl_resp = nl_req;
+        nl_resp[8] = 84; nl_resp[9] = 1;
+        assert_eq!(parse_atk_nearlink(&nl_resp, 0x05, 0x01, &nl_req), Some(exact_battery(84, Some(true), None)));
+        let mut hfd = [0u8; 32];
+        hfd[..5].copy_from_slice(&[0x02, 0x96, 0x24, 72, 0x00]);
+        assert_eq!(parse_atk_hfd_kb(&hfd), Some(exact_battery(72, Some(false), None)));
+        let mut xm = [0u8; 32];
+        xm[..5].copy_from_slice(&[0x00, 0x16, 0x02, 0x01, 88]);
+        assert_eq!(parse_xiaomi_m001(&xm), Some(exact_battery(88, None, None)));
+        let mut dhs = [0u8; 65];
+        dhs[0] = 0x0a; dhs[1] = 0x12; dhs[3] = 0x07; dhs[4] = 0x80; dhs[8] = 90; dhs[9] = 100;
+        assert_eq!(parse_dareu_hs(&dhs, 0x0a, 0x10), Some(exact_battery(90, None, None)));
+        assert_eq!(parse_betop_t9(&[0x04, 0x02]), Some(estimated_battery(80, None)));
+        let mut ninj = [0u8; 74];
+        ninj[0] = 0x04; ninj[16] = 65; ninj[17] = 1;
+        let s: u16 = ninj[..71].iter().map(|&b| u16::from(b)).sum();
+        ninj[72..74].copy_from_slice(&s.to_le_bytes());
+        assert_eq!(parse_ninjutso_settings(&ninj, true), Some(exact_battery(65, Some(true), None)));
+
+        // 4. AJ179 NLP / 狼途 M8LED / 机械师 L7 Mix / Lunafury / 达摩鲨 M3 / iKBC / iKF / Akko YZW / DARKRIM / VGN 周听 / R72
+        let mut aj = [0u8; 64];
+        aj[0] = 0x06; aj[1] = 0x05; aj[9] = 1; aj[12] = 1; aj[13] = 55; aj[14] = 0;
+        assert_eq!(parse_ajazz_aj179_nlp(&aj), Some(exact_battery(55, Some(false), None)));
+        let mut m8 = [0u8; 41];
+        m8[0] = 0x06; m8[3] = 0x81; m8[10] = 75;
+        assert_eq!(parse_langtu_m8led(&m8, false, 1), Some(exact_battery(75, None, None)));
+        let mut l7 = [0u8; 21];
+        l7[0] = 0x51; l7[1] = 0x06; l7[4..8].copy_from_slice(&[0x8a, 0x24, 0x4e, 0xff]); l7[10] = 0x09; l7[11] = 83; l7[12] = 1;
+        assert_eq!(parse_machenike_l7_mix(&l7, false), Some(exact_battery(83, Some(true), None)));
+        let mut lf = [0u8; 65];
+        lf[1] = 0xa1; lf[4] = 0x02; lf[6] = 0x83; lf[7] = 1; lf[8] = 62;
+        assert_eq!(parse_lunafury_xvi(&lf), Some(exact_battery(62, Some(true), None)));
+        let mut dm = [0u8; 33];
+        dm[0] = 0x54; dm[1] = 0xe3; dm[5] = 82;
+        assert_eq!(parse_darmoshark_m3_telink(&dm), Some(exact_battery(82, None, None)));
+        assert_eq!(parse_ikbc_1a81(&[0x00, 0, 0, 0, 0, 0, 0, 105]), Some(exact_battery(100, None, None)));
+        let mut ikf = [0u8; 64];
+        ikf[..14].copy_from_slice(&[0x03, 0x55, 0x80, 0x00, 0x08, 0x00, 0xff, 0x00, 0x04, 0x0c, 77, 0, 0, 0xaa]);
+        assert_eq!(parse_ikf_linkcodec(&ikf), Some(exact_battery(77, None, None)));
+        let mut yzw = [0u8; 65];
+        yzw[1] = 0x01; yzw[2] = 69; yzw[3] = 0x00;
+        assert_eq!(parse_akko_yzw_batt(&yzw), Some(exact_battery(69, None, None)));
+        let mut dr = [0u8; 64];
+        dr[..14].copy_from_slice(&[0xfe, 0x00, 0x11, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x01, 0x01, 0x5a, 0x98, 0xb4]);
+        assert_eq!(parse_darkrim_shadow(&dr), Some(exact_battery(90, Some(false), None)));
+        assert_eq!(parse_vgn_zhou_55(&[0x55, 0x65, 81, 0]), Some(exact_battery(81, None, None)));
+        assert_eq!(parse_vgn_zhou_55(&[0x55, 0x65, 0x01, 0]), None);
+        assert_eq!(parse_bloody_r72_direct(&[0x8b, 80]), Some(exact_battery(80, None, None)));
+        assert_eq!(parse_bloody_r72_direct(&[0x8b, 1]), Some(Parsed::Offline));
+
+        // 5. VGN V4 Direct / PMO RDR / 定向单品协议
+        let mut v4 = [0u8; 64];
+        v4[0] = 0x09; v4[1] = 0x87; v4[4] = 0x01; v4[6] = 0x02; v4[7] = 93;
+        v4[63] = 0xffu8.wrapping_sub(v4[..63].iter().fold(0u8, |a, &b| a.wrapping_add(b)));
+        assert_eq!(parse_vgn_v4_direct(&v4, 0x09), Some(exact_battery(93, None, None)));
+        let mut pmo = [0u8; 64];
+        pmo[0] = 0xaa; pmo[1] = 0x30; pmo[7] = 0x55; pmo[8] = 89; pmo[9] = 0;
+        assert_eq!(parse_pmo_rdr_batt(&pmo, 64), Some(exact_battery(89, None, None)));
+        let mut v5 = [0u8; 32];
+        v5[..5].copy_from_slice(&[0x0a, 0xaa, 0xff, 0xdd, 64]);
+        assert_eq!(parse_aula_v5_pro(&v5), Some(exact_battery(64, None, None)));
+        let mut g4 = [0u8; 65];
+        g4[1..5].copy_from_slice(&[0x55, 0x65, 88, 0x03]);
+        assert_eq!(parse_dailing_g4(&g4), Some(exact_battery(88, Some(true), None)));
+        let mut tr50 = [0u8; 64];
+        tr50[..5].copy_from_slice(&[0x02, 0x12, 0x01, 0x00, 67]);
+        assert_eq!(parse_savage_tr50(&tr50), Some(exact_battery(67, Some(false), None)));
+        let mut vk = [0u8; 64];
+        vk[0] = 0x20; vk[8] = 0x08; vk[17] = 59;
+        assert_eq!(parse_vgn_king(&vk), Some(exact_battery(59, None, None)));
+        let mut sc = [0u8; 64];
+        sc[0] = 0x08; sc[1] = 0x2e; sc[4] = 95; sc[5] = 1; sc[6] = 1;
+        sc[63] = sc[..63].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        assert_eq!(parse_scyrox_v12(&sc), Some(exact_battery(95, Some(true), None)));
+        let mut nut = [0u8; 32];
+        nut[..7].copy_from_slice(&[0x2e, 0x00, 80, 0x06, 0x02, 0x02, 0x01]);
+        assert_eq!(parse_nut108_signalrgb(&nut), Some(exact_battery(80, Some(true), None)));
+        let mut k99 = [0u8; 64];
+        k99[..8].copy_from_slice(&[0xaa, 0x05, 0x00, 0x00, 0x38, 0x00, 0x00, 0x00]);
+        k99[40] = 0x80 | 76;
+        k99[3] = k99[4..].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        assert_eq!(parse_mchose_k99_usb(&k99), Some(exact_battery(76, Some(true), None)));
+        let mut g87 = [0u8; 16];
+        g87[0] = 0x06; g87[1] = 0x87; g87[8] = 54; g87[9] = 0x10;
+        assert_eq!(parse_mchose_feat520(&g87, true), Some(exact_battery(54, Some(true), None)));
+        let mut rl = [0u8; 17];
+        rl[0] = 0x08; rl[1] = 0x04; rl[7] = 0; rl[8..10].copy_from_slice(&3920u16.to_be_bytes());
+        rl[16] = 0x55u8.wrapping_sub(rl[..16].iter().fold(0u8, |a, &b| a.wrapping_add(b)));
+        assert_eq!(parse_ulu_reload(&rl), Some(estimated_battery(55, Some(false))));
+    }
+
+    #[test]
+    fn batch4_upstream_brand_extensions_parse_and_do_not_collide() {
+        // 1. 北通鲲鹏半字节混淆双射与明文/混淆解析 + 排除需 XInput 门禁的 511C/5191
+        for v in 0u8..=255 {
+            assert_eq!(beitong_unscramble(beitong_scramble(v)), v);
+        }
+        let scr = [
+            0x02,
+            beitong_scramble(0x15),
+            beitong_scramble(77),
+            beitong_scramble(0x00),
+            beitong_scramble(0x51),
+        ];
+        assert_eq!(parse_beitong_kp40_mode(&scr, true), Some(exact_battery(77, Some(true), None)));
+        assert_eq!(
+            match_entry(&iface(0x20dd, 0x5126, 0xff00, 0x0003, 1, (64, 64, 0))).map(|e| e.name),
+            Some("BETOP Kunpeng 20")
+        );
+        assert!(match_entry(&iface(0x20bc, 0x5191, 0x00ff, 0x0003, 1, (64, 64, 0))).is_none());
+        assert!(match_entry(&iface(0x20bc, 0x511c, 0x00ff, 0x0003, 1, (64, 64, 0))).is_none());
+
+        // 2. 瓦尔基里 16B Feature 回复解析，并与既有 usage=0x0002 RongYuanF7 零冲突
+        let vk16 = [
+            0x03, 0x50, 0x00, 0x0b, 0x02, 0x01, 0xe4, 0x21,
+            0x07, 0x02, 0x30, 0x75, 0x04, 0xa5, 0x5a, 0x00,
+        ];
+        assert_eq!(parse_eweadn_beiyin(&vk16), Some(exact_battery(100, Some(true), None)));
+        assert_eq!(
+            match_entry(&iface(0x374a, 0xa308, 0xff06, 0x0001, 1, (0, 0, 64))).map(|e| e.name),
+            Some("Valkyrie M2 Pro")
+        );
+        assert_eq!(
+            match_entry(&iface(0x374a, 0xa308, 0xff00, 0x0002, 2, (0, 0, 64))).map(|e| e.name),
+            Some("Valkyrie Wireless")
+        );
+
+        // 3. CompX 复用（Pulsar / VGN / Hitscan）
+        assert_eq!(
+            match_entry(&iface(0x3710, 0x5501, 0xff02, 0x0002, 1, (17, 17, 0))).map(|e| e.name),
+            Some("Pulsar Link 8K Dongle")
+        );
+        assert_eq!(
+            match_entry(&iface(0x391d, 0x1a1a, 0xff02, 0x0002, 1, (17, 17, 0))).map(|e| e.name),
+            Some("VGN Dragonfly 3 MasterGT")
+        );
+        assert_eq!(
+            match_entry(&iface(0x3770, 0x0300, 0xff02, 0x0002, 1, (17, 17, 0))).map(|e| e.name),
+            Some("Hitscan Hyperlight")
+        );
+
+        // 4. HECATE G5 Max / GX03 Ultra TWS / 花再 Halo Space EC（避开 edifier.rs 专属 E049）
+        assert_eq!(
+            parse_hecate_max(&[0xd0, 0x35, 0xbb, 0x04, 0x00, 0x01, 82, 0x01], 0xd0),
+            Some(exact_battery(82, Some(true), None))
+        );
+        assert_eq!(
+            parse_hecate_max(&[0xd0, 0x35, 0xbb, 0x04, 0x00, 0x00, 82, 0x00], 0xd0),
+            Some(Parsed::Offline)
+        );
+        assert_eq!(
+            parse_hecate_gx03_tws(&[0xd0, 0x35, 0xbb, 0x04, 0x00, 0x03, 90, 0x80 | 64]),
+            Some(exact_battery(64, Some(true), None))
+        );
+        let mut ec_f2 = [0u8; 64];
+        ec_f2[..6].copy_from_slice(&[0x2f, 0xbb, 0xec, 0xf2, 0x00, 0x05]);
+        for (idx, b) in [0x00u8, 0x00, 0x00, 88, 1].iter().enumerate() {
+            ec_f2[6 + idx] = b ^ 0xa5;
+        }
+        ec_f2[11] = ec_f2[1..11].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        assert_eq!(parse_edifier_ec_batt(&ec_f2, 0x10), Some(exact_battery(88, Some(true), None)));
+        assert!(match_entry(&iface(0x2d99, 0xe049, 0xff14, 0x0001, 1, (64, 64, 0))).is_none());
+
+        // 5. HyperX Cloud III / Cloud Flight S / Cloud II Kingston
+        assert_eq!(parse_hyperx_cloud3_batt(&[0x66, 0x89, 0x0e, 0xd7, 48]), Some(Ok(48)));
+        assert_eq!(parse_hyperx_cloud3_batt(&[0x66, 0x89, 0x00, 0x00, 0]), Some(Err(())));
+        assert_eq!(parse_hyperx_cloud3_chg(&[0x66, 0x8a, 1]), Some(true));
+        let mut fs = [0u8; 16];
+        fs[0] = 0x0b; fs[3] = 0x02; fs[5..7].copy_from_slice(&3980u16.to_be_bytes()); fs[7] = 74;
+        assert_eq!(parse_hyperx_flight_s(&fs, false), Some(exact_battery(74, None, Some(3980))));
+        fs[7] = 0; // 开机毛刺：0% 但 >= 3500mV 拒绝
+        assert_eq!(parse_hyperx_flight_s(&fs, false), None);
+        let c2 = [0x0b, 0x00, 0xbb, 0x02, 0, 0, 0, 68];
+        assert_eq!(parse_hyperx_flight_s(&c2, true), Some(exact_battery(68, None, None)));
+
+        // 6. 8BitDo D-Input & Ultimate 2 2.4G Dongle（避开 eightbitdo.rs 专属 6009）
+        let mut bd = [0u8; 16];
+        bd[0] = 0x04; bd[14] = 0x80 | 63;
+        assert_eq!(parse_eightbitdo_dinput(&bd), Some(exact_battery(63, Some(true), None)));
+        assert!(match_entry(&iface(0x2dc8, 0x6009, 0x0001, 0x0005, 0, (34, 0, 0))).is_none());
+        let mut u2t = [0u8; 24];
+        u2t[0] = 0x02; u2t[1] = 0x04; u2t[5] = 0x01;
+        u2t[22..24].copy_from_slice(&0x6013u16.to_le_bytes());
+        assert_eq!(parse_eightbitdo_u2_type(&u2t), Some(0x6013));
+        let mut u2b = [0u8; 24];
+        u2b[0] = 0x02; u2b[1] = 0x04; u2b[4] = 0x21; u2b[5] = 0x01; u2b[18] = 100 | 0x80;
+        assert_eq!(parse_eightbitdo_u2_batt(&u2b), Some(exact_battery(100, Some(false), None)));
+
+        // 7. 原生 ROG / Inphic 零冲突门禁 + ATK Holtek / Astro A50 Gen 4 / 赛睿 / 雷柏
+        let mut omni_if = iface(0x0b05, 0x1ace, 0xff01, 0x0001, 2, (64, 64, 0));
+        omni_if.path = omni_if.path.replace("&col01#", "&col03#");
+        assert!(match_entry(&omni_if).is_none());
+        assert!(match_entry(&iface(0x0b05, 0x1ad0, 0xff01, 0x0001, 2, (64, 64, 0))).is_none());
+        assert!(match_entry(&iface(0x0b05, 0x1db0, 0xff01, 0x0001, 2, (65, 65, 0))).is_none());
+        assert!(match_entry(&iface(0x0b05, 0x1dbf, 0xff01, 0x0001, 3, (64, 64, 0))).is_none());
+        assert!(match_entry(&iface(0x0b05, 0x1a83, 0xff00, 0x0001, 1, (65, 65, 0))).is_none());
+        assert!(match_entry(&iface(0x1ea7, 0x0064, 0xffb5, 0x0001, 1, (8, 8, 0))).is_none());
+        assert_eq!(
+            match_entry(&iface(0x0b05, 0x193c, 0xff00, 0x0001, 1, (65, 65, 0))).map(|e| e.name),
+            Some("ROG Falchion")
+        );
+
+        let mut hk = [0u8; 16];
+        hk[0] = 0x82; hk[8] = 0x80 | 51; hk[9] = 1;
+        assert_eq!(parse_atk_holtek_f0(&hk), Some(exact_battery(51, Some(true), None)));
+        hk[9] = 0;
+        assert_eq!(parse_atk_holtek_f0(&hk), Some(Parsed::Offline));
+        assert!(match_entry(&iface(0x373b, 0x1178, 0xff10, 0x0001, 1, (65, 65, 9))).is_none());
+
+        let mut a50 = [0u8; 64];
+        a50[0] = 0x02; a50[1] = 0x02; a50[3] = 0x02;
+        assert_eq!(parse_astro_a50_gen4_linked(&a50), Some(true));
+        a50[3] = 79 | 0x80;
+        assert_eq!(parse_astro_a50_gen4_batt(&a50), Some(exact_battery(79, Some(true), None)));
+
+        assert_eq!(parse_ss_rival_mouse(&[0xaa, 67, 0x00, 0x01], 0xaa), Some(exact_battery(67, Some(true), None)));
+        assert_eq!(parse_ss_rival_mouse(&[0x92, 0x00, 91], 0x92), Some(exact_battery(91, Some(false), None)));
+
+        assert_eq!(
+            parse_rapoo_vt9_feature2a(&[0x2a, 0x01, 0, 0, 0, 0, 0, 0, 0, 86]),
+            Some(exact_battery(86, None, None))
+        );
+        assert_eq!(
+            parse_rapoo_vt9_passive(&[0xbb, 0xb0, 0, 0, 0, 1, 73]),
+            Some(exact_battery(73, None, None))
+        );
+        assert_eq!(
+            parse_rapoo_v700_passive(&[0xbd, 0x01, 0, 7, 0, 0x46, 0, 2, 84]),
+            Some(exact_battery(84, Some(true), None))
+        );
+        assert!(match_entry(&iface(0x24ae, 0x1205, 0xff00, 0x0002, 1, (7, 0, 0))).is_none());
+        assert!(match_entry(&iface(0x24ae, 0x1851, 0xff00, 0x0002, 1, (7, 0, 0))).is_none());
     }
 }

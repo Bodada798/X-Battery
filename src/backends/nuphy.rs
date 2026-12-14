@@ -11,8 +11,10 @@ const UNAVAILABLE: &str = "设备暂未响应，请唤醒或检查连接后重�
 fn model(i: &HidInterface) -> Option<&'static str> {
     if i.vendor_id != 0x19f5 { return None; }
     match i.product_id {
+        0x1037 => Some("NuPhy Node 100 LP"),
         0xa011 | 0x8f01 => Some("NuPhy WH80"),
         0x2620 => Some("NuPhy Kick75 IO"),
+        0x8f0b => Some("RK T98 2.4G"),
         _ => None,
     }
 }
@@ -51,12 +53,13 @@ fn request() -> [u8; LENGTH as usize] {
 
 fn battery(frame: &[u8]) -> Option<Battery> {
     // The descriptor-proven zero Report ID is removed by the transport.
-    if frame.len() != 64 || frame[..3] != [0xaa, 5, 0]
+    if frame.len() != 64 || frame[..2] != [0xaa, 5]
         || frame[4..8] != [1, 0x20, 0, 0]
-        || frame[4..].iter().fold(0u8, |sum, b| sum.wrapping_add(*b)) != frame[3]
-        || frame[8] & 0x7f > 100 { return None; }
+        || frame[4..].iter().fold(0u8, |sum, b| sum.wrapping_add(*b)) != frame[3] { return None; }
+    let raw = frame[8] ^ frame[2];
+    if raw & 0x7f > 100 { return None; }
     // NuPhyIO reports coarse ten-point levels; do not advertise 1% accuracy.
-    Some(Battery { percent: Some(frame[8] & 0x7f), charging: Some(frame[8] & 0x80 != 0),
+    Some(Battery { percent: Some(raw & 0x7f), charging: Some(raw & 0x80 != 0),
         estimated_percent: None, voltage_mv: None, approximate: true, level: None })
 }
 
@@ -131,9 +134,17 @@ mod tests {
         }
         assert!(battery(&request()).is_none()); assert!(battery(&request()[1..]).is_none());
         assert!(battery(&reply(101)).is_none()); assert!(battery(&reply(255)).is_none());
-        for index in [0, 1, 2, 3, 4, 5, 6, 7, 63] {
+        for index in [0, 1, 3, 4, 5, 6, 7, 63] {
             let mut r = reply(80); r[index] ^= 1; assert!(battery(&r).is_none());
         }
+        // NuPhyIO 2.2.7 XOR 混淆帧：frame[2] 为密钥，校验和基于传输字节计算。
+        let mut xor_frame = reply((0x80 | 70) ^ 0x5a);
+        xor_frame[2] = 0x5a;
+        let b = battery(&xor_frame).unwrap();
+        assert_eq!(b.percent, Some(70));
+        assert_eq!(b.charging, Some(true));
+        assert_eq!(model(&interface(0x1037, "n100")), Some("NuPhy Node 100 LP"));
+        assert_eq!(model(&interface(0x8f0b, "rkt98")), Some("RK T98 2.4G"));
     }
 
     #[test]

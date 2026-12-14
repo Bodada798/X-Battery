@@ -10,7 +10,7 @@ use std::{
 
 pub struct Razer;
 const LENGTH: usize = 91;
-const TRANSACTIONS: [u8; 3] = [0xff, 0x1f, 0x3f];
+const TRANSACTIONS: [u8; 4] = [0xff, 0x1f, 0x3f, 0x9f];
 
 fn battery_only_interface(interface: &HidInterface) -> bool {
     interface.vendor_id == 0x1532
@@ -1303,7 +1303,7 @@ mod tests {
             &interface("one"),
         );
         assert_eq!(s.query(7, 0x80, 2, &[], 2), Err(Failure::NoReply));
-        assert_eq!(s.channel.sent.len(), 24);
+        assert_eq!(s.channel.sent.len(), 32);
         s.channel
             .frames
             .push_back(reply(&packet(0xff, 7, 0x80, 2, &[]), 2, &[0, 200]));

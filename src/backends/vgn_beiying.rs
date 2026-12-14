@@ -40,6 +40,10 @@ fn model(interface: &HidInterface) -> Option<Model> {
             name: "VGN V87 V2",
             charging_known: false,
         }),
+        (0x258a, 0x0233) => Some(Model {
+            name: "EWEADN X98 (1K) Touch",
+            charging_known: false,
+        }),
         (0x391d, 0x2a01) => Some(Model {
             name: "VGN N75 V2",
             charging_known: false,

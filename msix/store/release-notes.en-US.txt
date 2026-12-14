@@ -1,5 +1,6 @@
-1.5.27
+1.5.28
 
-- Added Multi-Device Tray mode under Battery Number style to display separate live battery icons for multiple devices simultaneously, with per-device tray toggles in Device Details and Quick View.
-- Added Stacked Batteries and Concentric Rings single-icon dual-device tray styles (PR #100).
-- Restored tray hover tooltips and made single-clicking the tray icon open the Quick View popup immediately.
+- Massively expanded peripheral coverage with 395+ newly supported mice, keyboards, headsets, and gamepads across Razer wireless keyboards & 2025/2026 receivers, Logitech 0x1F20 ADC headsets (G533/G535/G733/G933/G935/PRO X), BETOP Kunpeng series, Valkyrie VK mice, Edifier HECATE, HyperX Cloud III / Flight S, 8BitDo Ultimate 2/3, Rapoo VT9 / V700, Sony INZONE Mouse-A, ATK, VGN, MCHOSE, AULA, Dareu, PMO, and NuPhy.
+- Added an inline feedback prompt card on the home page when no device is detected for quick one-click reporting.
+- Added 0% transient alert debouncing to prevent false low-battery popups on sleep/wake, plus elapsed time since last full charge.
+- Improved the in-app "My Feedback" view so users can see their own follow-up replies and attach files when submitting follow-ups.

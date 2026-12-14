@@ -1,5 +1,14 @@
 # 更新日志
 
+## 1.5.28
+
+- 大幅扩展外设适配库（累计新增 **395+ 个零冲突设备 PID** 与多项独立后端协议增强）：
+  - **独立后端增量增强**：雷蛇新增 `0x9F` 事务支持无线键盘电量读取并补充 12 款 2025/2026 新接收器；罗技新增 HID++ 2.0 `0x1F20`（`ADC_MEASUREMENT`）耳机电量解码并放行 G535 通道；NuPhy 新增 Node 100 LP / RK T98 2.4G 与 NuPhyIO 2.2.7 XOR 解码；新增 EWEADN X98 (1K) Touch。
+  - **只读协议表全品牌扩展**：覆盖北通鲲鹏全系（明文/半字节混淆双支持）、瓦尔基里 VK 鼠标、漫步者 HECATE G3/G4/G5 Max 与 GX03 Ultra TWS、花再 Halo Space、HyperX Cloud III / Cloud II Core / Cloud Flight S / Cloud Stinger Core、八位堂 Ultimate 2/3、雷柏 VT9/V700 零写入被动监听、赛睿 Rival 650 / Sensei Pro / Nova Pro Omni、Astro A50 Gen 4、索尼 INZONE Mouse-A、Audeze Maxwell 2、ROG Delta II / Cetra SpeedNova、ATK 星闪/HECHI/Holtek/HFD、VGN 蜻蜓/V4/CompX、Pulsar CrazyLight/Link 8K、迈从、狼蛛、达尔优、Ninjutso Sora V2、PMO RDR、血手幽灵、iKBC、iKF、Akko 等 380 个零冲突 PID，并为原生 ROG 设备加入 `reserved_by_rog` 防双显硬门禁。
+- 主页未识别到任何设备时新增内联「没有识别到你的设备？」反馈引导卡片，点击即可一键进入反馈页提交设备信息。
+- 优化低电量通知 0% 瞬态去抖机制，避免外设休眠/唤醒瞬时误弹 0% 提醒；电量详情新增距上次充满已使用时长展示。
+- 完善软件内「我的反馈」：展示用户自己提交的补充反馈记录，并支持补充回复上传附件。
+
 ## 1.5.27
 
 - 合并 PR #100：

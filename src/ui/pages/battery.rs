@@ -449,15 +449,51 @@ pub(super) fn home(p: &mut Painter, ui: &mut Ui, d: &Data, _f: &Frame, c: &mut C
         }
     }
     if d.readings.is_empty() {
-        p.text(
-            home_empty_message(d.discovery_pending),
-            R::new(c.x, c.y + 32.0, c.w, 30.0),
-            14.0,
-            false,
-            t.text3,
-            Align::Center,
-        );
-        c.y += 100.0;
+        if d.discovery_pending {
+            p.text(
+                home_empty_message(true),
+                R::new(c.x, c.y + 32.0, c.w, 30.0),
+                14.0,
+                false,
+                t.text3,
+                Align::Center,
+            );
+            c.y += 100.0;
+        } else {
+            // 首次扫描完成后仍未检测到设备，在首页展示内联引导卡片，一键反馈适配或重新扫描。
+            let card_h = 152.0;
+            let card = R::new(c.x, c.y + 12.0, c.w, card_h);
+            p.card(card, 12.0, t.card, t.border);
+            let title = crate::ui::feedback::text("没有识别到你的设备？", "Device not detected?");
+            let desc = crate::ui::feedback::text(
+                "请确认接收器已连接并唤醒设备；如仍未显示，可点击下方按钮自动附带设备诊断日志，立即反馈给开发者适配。",
+                "Make sure the receiver is connected and your device is awake. If it still doesn't show up, click below to report it with anonymized diagnostics.",
+            );
+            p.text(
+                title,
+                R::new(card.x + 22.0, card.y + 22.0, card.w - 44.0, 24.0),
+                15.0,
+                true,
+                t.text,
+                Align::Left,
+            );
+            p.text_wrap(
+                desc,
+                R::new(card.x + 22.0, card.y + 52.0, card.w - 44.0, 40.0),
+                12.5,
+                t.text2,
+            );
+            let fb_label = crate::ui::feedback::text("立即反馈给开发者", "Report to developer");
+            let rescan_label = crate::ui::feedback::text("重新扫描", "Rescan");
+            let fb_w = (p.measure(fb_label, 12.5, true).0 + 30.0).max(132.0);
+            let rescan_w = (p.measure(rescan_label, 12.5, false).0 + 26.0).max(88.0);
+            let btn_y = card.bottom() - 48.0;
+            let fb_r = R::new(card.x + 22.0, btn_y, fb_w, 32.0);
+            let rescan_r = R::new(fb_r.right() + 10.0, btn_y, rescan_w, 32.0);
+            button(p, ui, fb_r, fb_label, true, Act::DeviceFeedback);
+            button(p, ui, rescan_r, rescan_label, false, Act::RefreshDevices);
+            c.y = card.bottom() + 20.0;
+        }
         return;
     }
     let columns = if c.w < 420.0 { 1 } else { 2 };

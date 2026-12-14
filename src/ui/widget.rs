@@ -288,6 +288,8 @@ pub enum Act {
     DeviceFeedback,
     SoftwareFeedback,
     FeedbackHistory,
+    /// 首页空状态：立即重新扫描已连接外设。
+    RefreshDevices,
     /// 设置页「关于」：打开 Microsoft Store 产品页。
     OpenStore,
     /// 灯光页：打开 Windows「动态光效」设置页（`ms-settings:personalization-lighting`）。
