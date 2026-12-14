@@ -149,6 +149,15 @@ Open **Settings → Battery & tray → Tray icon style** and select **Stacked** 
 - A pinned device turns red when low or green while charging. A red dot on the right of the batteries or in the center of the rings indicates another device is low. Each device uses its own low-battery threshold when set.
 - Hover to check names and levels, or click to see all devices. Expand a device in quick view to change its tray position, or right-click to open Device Details.
 
+<details>
+<summary>View both tray styles and pinning controls (Chinese UI)</summary>
+
+![Stacked batteries and rings for a mouse and keyboard, with a red dot when the headset is low](images/tray-dual.png)
+
+![Choose pinned devices in Settings or change their positions in quick view](images/tray-settings.png)
+
+</details>
+
 ### Latest Release `v1.5.21`
 
 - Add battery reads for the exact EVO80 2.4 GHz receiver, with VIA queries and PMO session fallback.
