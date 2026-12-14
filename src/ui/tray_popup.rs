@@ -43,6 +43,7 @@ pub enum Action {
     Quit,
     OpenDevice(String),
     PinTrayDevice(String, crate::settings::TraySlot),
+    ToggleTrayDevice(String),
     ReorderDevices(Vec<String>, usize, usize),
     TogglePanel(String),
     SetDpiStage(String, u8),
@@ -175,7 +176,8 @@ impl PanelKind {
     }
 
     fn full_height(self, cfg: &Settings) -> f32 {
-        self.controls_height() + if cfg.tray_icon_style.is_dual() { TRAY_POSITION_HEIGHT } else { 0.0 }
+        let has_tray_row = cfg.tray_icon_style.is_dual() || cfg.uses_multi_tray_icons();
+        self.controls_height() + if has_tray_row { TRAY_POSITION_HEIGHT } else { 0.0 }
     }
 
     fn controls_height(self) -> f32 {
@@ -734,8 +736,9 @@ impl Popup {
         generation: u64,
     ) {
         let mut state = self.state.borrow_mut();
-        let mut layout_changed = state.readings.len() != readings.len()
-            || state.cfg.tray_icon_style.is_dual() != cfg.tray_icon_style.is_dual();
+        let had_tray_row = state.cfg.tray_icon_style.is_dual() || state.cfg.uses_multi_tray_icons();
+        let has_tray_row = cfg.tray_icon_style.is_dual() || cfg.uses_multi_tray_icons();
+        let mut layout_changed = state.readings.len() != readings.len() || had_tray_row != has_tray_row;
         let anchor = state.anchor;
         let order_changed = state
             .readings
@@ -1812,6 +1815,30 @@ fn draw_tray_positions(
     }
 }
 
+/// 多设备平铺模式下，在展开的设备行底部提供单设备独立托盘图标开关。
+fn draw_tray_multi_toggle(
+    p: &mut Painter,
+    row: R,
+    visible: R,
+    key: &str,
+    cfg: &Settings,
+    hits: &mut Vec<(R, Action)>,
+) {
+    let t = *p.t;
+    p.hline(row.x + 18.0, row.right() - 18.0, row.y, t.border);
+    p.text(
+        crate::tr!("在托盘独立显示"),
+        R::new(row.x + 18.0, row.y, row.w - 84.0, row.h),
+        11.5,
+        false,
+        t.text2,
+        Align::Left,
+    );
+    let sw = R::new(row.right() - 58.0, row.cy() - 10.0, 40.0, 20.0);
+    p.switch(sw, cfg.device_in_tray_multi(key), true);
+    push_visible_hit(hits, visible, sw, Action::ToggleTrayDevice(key.to_owned()));
+}
+
 fn draw_details_drawer(
     p: &mut Painter,
     panel: R,
@@ -1918,7 +1945,12 @@ fn device_row_meta_text(
             kind.label()
         }
     );
-    if let Some(slot) = cfg.tray_slot(&reading.key) {
+    if cfg.uses_multi_tray_icons() {
+        if cfg.device_in_tray_multi(&reading.key) {
+            meta.push_str(" · ");
+            meta.push_str(crate::tr!("托盘显示"));
+        }
+    } else if let Some(slot) = cfg.tray_slot(&reading.key) {
         meta.push_str(" · ");
         meta.push_str(if cfg.tray_icon_style.is_dual() {
             slot.label(cfg.tray_icon_style)
@@ -2272,6 +2304,9 @@ fn draw_device_row(
             if cfg.tray_icon_style.is_dual() {
                 let positions = R::new(panel.x, panel.bottom(), panel.w, TRAY_POSITION_HEIGHT);
                 draw_tray_positions(p, positions, visible, &d.key, cfg, hits, hover);
+            } else if cfg.uses_multi_tray_icons() {
+                let positions = R::new(panel.x, panel.bottom(), panel.w, TRAY_POSITION_HEIGHT);
+                draw_tray_multi_toggle(p, positions, visible, &d.key, cfg, hits);
             }
         });
     }
@@ -2314,6 +2349,39 @@ fn expanded_devices_offer_only_the_other_or_both_tray_positions() {
                 }
             }
         }
+    }
+
+    // 多设备平铺模式下，快速面板展开行底部应渲染「在托盘独立显示」开关且无命中重叠。
+    let mut multi_cfg = Settings {
+        tray_icon_style: TrayIconStyle::BatteryNumber,
+        tray_multi_icons: true,
+        ..Default::default()
+    };
+    multi_cfg.set_device_in_tray_multi(&readings[1].key, false);
+    assert!(device_row_meta_text(&readings[0], &multi_cfg, crate::tray_prefs::TrayKind::Mouse, 20)
+        .contains(crate::tr!("托盘显示")));
+    assert!(!device_row_meta_text(&readings[1], &multi_cfg, crate::tray_prefs::TrayKind::Keyboard, 20)
+        .contains(crate::tr!("托盘显示")));
+    for reading in &readings {
+        let kind = PanelKind::for_device_kind(multi_cfg.device_kind(reading));
+        let h = HEADER + ROW * readings.len() as f32 + kind.full_height(&multi_cfg) + FOOTER;
+        assert_ne!(canvas.ensure(0, WIDTH as i32, h as i32), 0);
+        let mut hits = Vec::new();
+        canvas.paint(&mut fonts, &theme::LIGHT, 1.0, 0.0, WIDTH, h, |p| {
+            draw(p, PopupDrawCtx {
+                w: WIDTH, h, readings: &readings, cfg: &multi_cfg, offset: 0,
+                hits: &mut hits, hover: None, dragging: None, refreshing: None, updated: false,
+                expanded: Some(&reading.key),
+                panel_progress: &BTreeMap::from([(reading.key.clone(), 1.0)]),
+                dpi: &BTreeMap::new(), estimates: &BTreeMap::new(),
+                audio: &Default::default(), audio_slot: AudioSlot::Speaker, audio_error: "",
+                audio_slider: &mut R::new(0.0, 0.0, 0.0, 0.0), visible_count: readings.len(),
+            });
+        });
+        let toggle = hits.iter().find(|(_, a)| *a == Action::ToggleTrayDevice(reading.key.clone()));
+        let (r, _) = toggle.expect("multi-tray toggle button should exist");
+        assert!(r.bottom() < h - FOOTER);
+        assert_eq!(hits.iter().filter(|(hit, _)| hit.contains(r.cx(), r.cy())).count(), 1);
     }
 }
 

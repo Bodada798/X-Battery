@@ -1,6 +1,5 @@
-1.5.26
+1.5.27
 
-- Added wireless battery support for XINMENG M75, Flydigi Vader 5 Pro, NDIY N1, INPHIC IN10 series, and Sony INZONE H9 (Gen 1), and improved MCHOSE A7 Pro pairing checks.
-- Improved MCHOSE V9 PRO headset battery compatibility across firmware versions.
-- In-app follow-up feedback replies now automatically attach anonymized diagnostics for all detected devices.
-- Reduced binary size with full LTO, deduplicated icon resources, and trimmed unused UI features.
+- Added Multi-Device Tray mode under Battery Number style to display separate live battery icons for multiple devices simultaneously, with per-device tray toggles in Device Details and Quick View.
+- Added Stacked Batteries and Concentric Rings single-icon dual-device tray styles (PR #100).
+- Restored tray hover tooltips and made single-clicking the tray icon open the Quick View popup immediately.

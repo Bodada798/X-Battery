@@ -237,8 +237,10 @@ pub enum Act {
     SetTheme(u8),
     /// 设置页「托盘与任务栏」：切换任务栏电量条显示位置（左侧 / 右侧）。
     SetTaskbarPosition(crate::settings::TaskbarPosition),
-    /// 设置页：切换系统托盘图标样式（电量数字 / 软件本体图标）。
+    /// 设置页：切换系统托盘图标样式（电量数字 / 软件本体图标 / 双层电池 / 同心圆环）。
     SetTrayIconStyle(crate::settings::TrayIconStyle),
+    /// 设置页：「电量数字」样式下切换单设备或多设备平铺。
+    SetTrayMultiIcons(bool),
     /// 设置页「通知与告警」：切换低电量提醒与任务栏标红阈值（%）。
     SetLowBatteryThreshold(u8),
     /// 设置页：备份到文件。

@@ -547,6 +547,20 @@ fn device_tray_settings(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) 
         }
         row_rule(p, card, area);
         y += layout::ROW_H;
+    } else if d.cfg.uses_multi_tray_icons() {
+        let area = row_area(card, y);
+        let ctl = row_label(
+            p,
+            area,
+            crate::tr!("在托盘独立显示"),
+            Some(crate::tr!("关闭后此设备不再占用独立托盘图标")),
+            40.0,
+        );
+        let sw = R::new(ctl.x + 4.0, ctl.cy() - 10.0, 40.0, 20.0);
+        p.switch(sw, selected, true);
+        ui.hot(sw, Act::ToggleDeviceTray);
+        row_rule(p, card, area);
+        y += layout::ROW_H;
     } else if show_tray_device {
         let area = row_area(card, y);
         let ctl = row_label(

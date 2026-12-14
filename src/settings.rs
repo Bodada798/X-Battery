@@ -93,7 +93,10 @@ impl TraySlot {
     }
 }
 
-/// 系统托盘始终只占用一个图标。
+/// 系统托盘在「多设备平铺」模式下允许同时注册的最大独立图标数量，避免过多图标挤占通知区域。
+pub const MAX_MULTI_TRAY_ICONS: usize = 8;
+
+/// 系统托盘图标显示样式（软件图标 / 电量数字 / 双层电池 / 同心圆环）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TrayIconStyle {
     BatteryNumber,
@@ -164,8 +167,10 @@ pub struct Settings {
     /// **和 `cache_ttl_sec` 不是一回事**：`cache_ttl_sec` 是「多快允许复用缓存」，
     /// 这个 `refresh_interval_sec` 是「多久主动去读一次设备」。
     pub refresh_interval_sec: u64,
-    /// 系统托盘图标样式：显示设备电量数字或软件本体图标。
+    /// 系统托盘图标样式：显示设备电量数字、双设备图标或软件本体图标。
     pub tray_icon_style: TrayIconStyle,
+    /// 「电量数字」样式下是否开启多设备平铺（每台设备独立占用一个系统托盘图标）。
+    pub tray_multi_icons: bool,
     /// 在任务栏显示电量条。
     pub taskbar_widget_enabled: bool,
     /// 任务栏电量条显示位置：默认右侧（通知区域左侧），可选左侧。
@@ -225,6 +230,7 @@ impl Default for Settings {
             // 撞上超时（一次 MISS 要等满 1200ms），所以默认 60 秒。
             refresh_interval_sec: 60,
             tray_icon_style: TrayIconStyle::AppIcon,
+            tray_multi_icons: false,
             taskbar_widget_enabled: true,
             taskbar_widget_position: TaskbarPosition::Right,
             taskbar_widget_monitor: TaskbarMonitor::Primary,
@@ -331,6 +337,12 @@ impl Settings {
                     Some(style) => { s.tray_icon_style = style; saw_tray_style = true; },
                     None => warnings.push(format!(
                         "tray_icon_style={v} 只认 battery/app/stacked/rings，已忽略"
+                    )),
+                },
+                "tray_multi_icons" => match parse_bool(v) {
+                    Some(b) => s.tray_multi_icons = b,
+                    None => warnings.push(format!(
+                        "tray_multi_icons={v} 不是布尔值（true/false），已忽略"
                     )),
                 },
                 "taskbar_widget_enabled" => match parse_bool(v) {
@@ -530,9 +542,11 @@ impl Settings {
         s.push_str("# 托盘始终保留；此项用于兼容旧版本。\ntray_enabled=true\n");
         s.push_str("# 系统托盘图标样式：app=软件图标，battery=电量数字，stacked=双层电池，rings=同心圆环。\n");
         s.push_str(&format!(
-            "tray_icon_style={}\n\n",
+            "tray_icon_style={}\n",
             self.tray_icon_style.as_str()
         ));
+        s.push_str("# 电量数字样式下是否启用多设备平铺（true=每台设备独立托盘图标，false=单设备）。\n");
+        s.push_str(&format!("tray_multi_icons={}\n\n", self.tray_multi_icons));
         s.push_str("# 是否在任务栏显示电量条（true/false）。\n");
         s.push_str(&format!(
             "taskbar_widget_enabled={}\n",
@@ -698,8 +712,26 @@ impl Settings {
         self.tray_icon_style != TrayIconStyle::AppIcon
     }
 
+    /// 当前是否处于「电量数字 + 多设备平铺（多托盘图标）」模式。
+    pub fn uses_multi_tray_icons(&self) -> bool {
+        self.tray_icon_style == TrayIconStyle::BatteryNumber && self.tray_multi_icons
+    }
+
+    /// 多设备平铺模式下，指定设备是否允许在系统托盘中独立显示图标（默认开启）。
+    pub fn device_in_tray_multi(&self, key: &str) -> bool {
+        self.tray_for(key).enabled
+    }
+
+    /// 设置多设备平铺模式下指定设备是否在系统托盘中独立显示图标。
+    pub fn set_device_in_tray_multi(&mut self, key: &str, enabled: bool) {
+        let entry = self.device_tray.entry(key.to_string()).or_default();
+        entry.enabled = enabled;
+    }
+
     pub fn tray_slot(&self, key: &str) -> Option<TraySlot> {
-        if self.shows_tray_battery_device() && self.tray_device.as_deref() == Some(key) {
+        if self.uses_multi_tray_icons() {
+            None
+        } else if self.shows_tray_battery_device() && self.tray_device.as_deref() == Some(key) {
             Some(TraySlot::Primary)
         } else if self.tray_icon_style.is_dual() && self.tray_secondary_device.as_deref() == Some(key) {
             Some(TraySlot::Secondary)
@@ -709,7 +741,11 @@ impl Settings {
     }
 
     pub fn is_device_shown_in_tray(&self, key: &str) -> bool {
-        self.tray_slot(key).is_some()
+        if self.uses_multi_tray_icons() {
+            self.device_in_tray_multi(key)
+        } else {
+            self.tray_slot(key).is_some()
+        }
     }
 
     fn deduplicate_tray_devices(&mut self) {
@@ -1320,6 +1356,38 @@ mod preset_tests {
 
         let (bad, warnings) = Settings::parse_collect("battery_history_enabled=invalid\n");
         assert!(bad.battery_history_enabled);
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn tray_multi_icons_defaults_false_roundtrips_and_gates_per_device_visibility() {
+        let mut cfg = Settings::default();
+        assert!(!cfg.tray_multi_icons);
+        assert!(!cfg.uses_multi_tray_icons());
+
+        cfg.tray_icon_style = TrayIconStyle::BatteryNumber;
+        cfg.tray_multi_icons = true;
+        assert!(cfg.uses_multi_tray_icons());
+        assert!(cfg.device_in_tray_multi("0123456789abcdef"));
+        assert!(cfg.is_device_shown_in_tray("0123456789abcdef"));
+        assert!(cfg.tray_slot("0123456789abcdef").is_none());
+
+        cfg.set_device_in_tray_multi("0123456789abcdef", false);
+        assert!(!cfg.device_in_tray_multi("0123456789abcdef"));
+        assert!(!cfg.is_device_shown_in_tray("0123456789abcdef"));
+
+        let (loaded, warnings) = Settings::parse_collect(&cfg.to_text());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(loaded.tray_multi_icons);
+        assert!(loaded.uses_multi_tray_icons());
+        assert!(!loaded.device_in_tray_multi("0123456789abcdef"));
+
+        // 切换到双设备样式或软件图标时，tray_multi_icons 配置保留但 uses_multi_tray_icons 为 false。
+        cfg.tray_icon_style = TrayIconStyle::StackedBatteries;
+        assert!(!cfg.uses_multi_tray_icons());
+
+        let (bad, warnings) = Settings::parse_collect("tray_multi_icons=maybe\n");
+        assert!(!bad.tray_multi_icons);
         assert_eq!(warnings.len(), 1);
     }
 }

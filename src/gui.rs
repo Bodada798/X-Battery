@@ -3400,6 +3400,11 @@ pub fn run(
                                 env.pin_tray_device(&key, slot);
                             }
                         }
+                        Action::ToggleTrayDevice(key) => {
+                            if env.cfg().uses_multi_tray_icons() {
+                                env.toggle_multi_tray_device(&key);
+                            }
+                        }
                         Action::ReorderDevices(displayed, from, to) => {
                             persist_device_reorder(&mut lock_shared(&shared_e), &displayed, from, to);
                         }

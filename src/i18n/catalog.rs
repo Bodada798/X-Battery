@@ -92,6 +92,14 @@ macro_rules! tr {
     ("电量数字") => { if $crate::i18n::english() { "Battery" } else { "电量数字" } };
     ("双层电池") => { if $crate::i18n::english() { "Stacked" } else { "双层电池" } };
     ("同心圆环") => { if $crate::i18n::english() { "Rings" } else { "同心圆环" } };
+    ("电量数字模式") => { if $crate::i18n::english() { "Battery icon mode" } else { "电量数字模式" } };
+    ("单设备") => { if $crate::i18n::english() { "Single" } else { "单设备" } };
+    ("多设备平铺") => { if $crate::i18n::english() { "All devices" } else { "多设备平铺" } };
+    ("为每台开启托盘显示的设备独立显示电量图标（最多 8 个）") => { if $crate::i18n::english() { "Show a dedicated tray icon per enabled device (up to 8)" } else { "为每台开启托盘显示的设备独立显示电量图标（最多 8 个）" } };
+    ("在托盘独立显示") => { if $crate::i18n::english() { "Show in tray" } else { "在托盘独立显示" } };
+    ("关闭后此设备不再占用独立托盘图标") => { if $crate::i18n::english() { "Hide this device's dedicated tray icon when off" } else { "关闭后此设备不再占用独立托盘图标" } };
+    ("✔ 托盘已切换为多设备平铺") => { if $crate::i18n::english() { "✔ Tray switched to multi-device icons" } else { "✔ 托盘已切换为多设备平铺" } };
+    ("✔ 托盘已切换为单设备显示") => { if $crate::i18n::english() { "✔ Tray switched to single-device icon" } else { "✔ 托盘已切换为单设备显示" } };
     ("托盘常驻位置") => { if $crate::i18n::english() { "Tray position" } else { "托盘常驻位置" } };
     ("选择此设备在托盘图标中的位置") => { if $crate::i18n::english() { "Choose where this device appears in the icon" } else { "选择此设备在托盘图标中的位置" } };
     ("单击查看全部设备") => { if $crate::i18n::english() { "Click to see all devices" } else { "单击查看全部设备" } };

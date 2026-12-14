@@ -73,6 +73,25 @@ impl<'a> UiEnv<'a> {
         Ok(())
     }
 
+    pub(super) fn toggle_multi_tray_device(&self, key: &str) {
+        let next = !self.cfg().device_in_tray_multi(key);
+        if self.set_cfg(|cfg| cfg.set_device_in_tray_multi(key, next)).is_ok() {
+            self.sync_tray();
+            self.say(if next {
+                crate::ui::feedback::text(
+                    "✔ 已在系统托盘独立显示此设备",
+                    "✔ Showing a dedicated tray icon for this device",
+                )
+            } else {
+                crate::ui::feedback::text(
+                    "✔ 已从系统托盘隐藏此设备",
+                    "✔ Hidden from dedicated tray icons",
+                )
+            });
+            self.canvas.repaint_now();
+        }
+    }
+
     pub(super) fn pin_tray_device(&self, key: &str, slot: crate::settings::TraySlot) {
         let reading = lock_shared(self.shared).readings.iter().find(|r| r.key == key).cloned();
         let Some(reading) = reading else { return };
@@ -176,12 +195,16 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
         }
         Act::ToggleDeviceTray | Act::SetSecondaryTrayDevice => {
             if let Some(key) = env.canvas.with_ui(|u| u.selected_device.clone()) {
-                let slot = if a == Act::SetSecondaryTrayDevice {
-                    crate::settings::TraySlot::Secondary
+                if a == Act::ToggleDeviceTray && env.cfg().uses_multi_tray_icons() {
+                    env.toggle_multi_tray_device(&key);
                 } else {
-                    crate::settings::TraySlot::Primary
-                };
-                env.pin_tray_device(&key, slot);
+                    let slot = if a == Act::SetSecondaryTrayDevice {
+                        crate::settings::TraySlot::Secondary
+                    } else {
+                        crate::settings::TraySlot::Primary
+                    };
+                    env.pin_tray_device(&key, slot);
+                }
             }
         }
         Act::ToggleDeviceTaskbar => {
@@ -304,6 +327,24 @@ pub(super) fn handle_act(a: Act, env: &UiEnv) {
             });
             env.sync_tray();
             env.say(crate::trf!("✔ 托盘图标已切换为{}", style.label()));
+        }
+
+        Act::SetTrayMultiIcons(multi) => {
+            if env.set_cfg(|c| c.tray_multi_icons = multi).is_err() {
+                return;
+            }
+            env.canvas.with_ui_mut(|u| {
+                if u.open_drop().is_some_and(|d| d.tray_slot().is_some()) {
+                    u.set_open_drop(None);
+                }
+            });
+            env.sync_tray();
+            env.say(if multi {
+                crate::tr!("✔ 托盘已切换为多设备平铺")
+            } else {
+                crate::tr!("✔ 托盘已切换为单设备显示")
+            });
+            env.canvas.repaint_now();
         }
 
         Act::SetLowBatteryThreshold(pct) => {

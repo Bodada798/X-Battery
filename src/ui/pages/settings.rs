@@ -229,9 +229,13 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
     use crate::settings::{TrayIconStyle, TraySlot};
     let style = d.cfg.tray_icon_style;
     let show_tray_device = d.cfg.shows_tray_battery_device();
+    let is_number = style == TrayIconStyle::BatteryNumber;
+    let show_single_picker = is_number && !d.cfg.tray_multi_icons;
     let rows = 2
         + 3 * usize::from(d.cfg.taskbar_widget_enabled)
-        + usize::from(show_tray_device) + usize::from(style.is_dual());
+        + usize::from(is_number)
+        + usize::from(show_single_picker)
+        + 2 * usize::from(style.is_dual());
     let card = c.card(p, layout::ROW_H * rows as f32);
     let mut y = card.y;
     {
@@ -366,22 +370,43 @@ fn settings_battery(p: &mut Painter, ui: &mut Ui, d: &Data, c: &mut Cursor) {
             }
             y += layout::ROW_H;
         }
-    } else if show_tray_device {
+    } else if is_number {
         let area = row_area(card, y);
-        let ctl = row_label(
-            p,
-            area,
-            crate::tr!("标准托盘图标设备"),
-            Some(crate::tr!("任务栏电量条会同时显示全部有电量设备")),
-            180.0,
-        );
-        drop_button(
+        let hint = if d.cfg.tray_multi_icons {
+            crate::tr!("为每台开启托盘显示的设备独立显示电量图标（最多 8 个）")
+        } else {
+            crate::tr!("任务栏电量条会同时显示全部有电量设备")
+        };
+        let ctl = row_label(p, area, crate::tr!("电量数字模式"), Some(hint), 184.0);
+        segmented(
             p,
             ui,
-            R::new(ctl.x, ctl.cy() - 15.0, 180.0, 30.0),
-            Drop::TrayDevice,
-            d,
+            R::new(ctl.x, ctl.cy() - 15.0, ctl.w, 30.0),
+            &[crate::tr!("单设备"), crate::tr!("多设备平铺")],
+            usize::from(d.cfg.tray_multi_icons),
+            |i| Act::SetTrayMultiIcons(i == 1),
         );
+        if show_single_picker {
+            row_rule(p, card, area);
+        }
+        y += layout::ROW_H;
+        if show_single_picker {
+            let area = row_area(card, y);
+            let ctl = row_label(
+                p,
+                area,
+                crate::tr!("标准托盘图标设备"),
+                Some(crate::tr!("任务栏电量条会同时显示全部有电量设备")),
+                180.0,
+            );
+            drop_button(
+                p,
+                ui,
+                R::new(ctl.x, ctl.cy() - 15.0, 180.0, 30.0),
+                Drop::TrayDevice,
+                d,
+            );
+        }
     }
     c.y = card.bottom();
     c.h2(p, crate::tr!("通知与告警"), false);

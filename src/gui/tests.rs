@@ -156,6 +156,7 @@ use super::actions::apply_edit;
             Act::PickDrop(Drop::TrayKind, 2), Act::PickDrop(Drop::Refresh, 0),
             Act::PickDrop(Drop::CacheTtl, 0), Act::PickDrop(Drop::CloseMode, 2),
             Act::SetTrayIconStyle(crate::settings::TrayIconStyle::BatteryNumber), Act::Toggle(Pref::TaskbarWidget),
+            Act::SetTrayMultiIcons(true),
             Act::SetTrayIconStyle(crate::settings::TrayIconStyle::StackedBatteries),
             Act::SetTrayIconStyle(crate::settings::TrayIconStyle::ConcentricRings),
             Act::PickDrop(Drop::TraySecondary, 1),
@@ -400,6 +401,34 @@ use super::actions::apply_edit;
         handle_act(Act::SetSecondaryTrayDevice, &env);
         assert_eq!(env.cfg().tray_key(TraySlot::Secondary), Some(SECOND_DEVICE));
         assert_eq!(env.cfg().tray_icon_style, TrayIconStyle::ConcentricRings);
+    }
+
+    #[test]
+    fn multi_tray_mode_toggles_per_device_visibility_without_clobbering_dual_pins() {
+        use crate::settings::{TrayIconStyle, TraySlot};
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let fixture = Fixture::new();
+        let env = fixture.env(&|_| Ok(()));
+
+        handle_act(Act::SetTrayIconStyle(TrayIconStyle::BatteryNumber), &env);
+        assert!(!env.cfg().uses_multi_tray_icons());
+        handle_act(Act::SetTrayMultiIcons(true), &env);
+        assert!(env.cfg().uses_multi_tray_icons());
+        assert!(env.cfg().device_in_tray_multi(SECOND_DEVICE));
+
+        // 选中设备在多设备平铺下点击 ToggleDeviceTray 切换其独立托盘开关。
+        handle_act(Act::ToggleDeviceTray, &env);
+        assert!(!env.cfg().device_in_tray_multi(SECOND_DEVICE));
+        assert!(!env.cfg().is_device_shown_in_tray(SECOND_DEVICE));
+        handle_act(Act::ToggleDeviceTray, &env);
+        assert!(env.cfg().device_in_tray_multi(SECOND_DEVICE));
+
+        // 切换到双设备样式后保留 tray_multi_icons 偏好，切回电量数字仍生效。
+        handle_act(Act::SetTrayIconStyle(TrayIconStyle::StackedBatteries), &env);
+        assert!(!env.cfg().uses_multi_tray_icons());
+        assert_eq!(env.cfg().tray_key(TraySlot::Primary), Some(FIRST_DEVICE));
+        handle_act(Act::SetTrayIconStyle(TrayIconStyle::BatteryNumber), &env);
+        assert!(env.cfg().uses_multi_tray_icons());
     }
 
     #[test]
