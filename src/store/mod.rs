@@ -84,6 +84,7 @@ pub struct Controller {
     restart_hidden: Cell<bool>,
     created_at: Instant,
     restart: RefCell<Option<restart::Job>>,
+    watcher: RefCell<Option<restart::Job>>,
 }
 
 fn cache_path() -> PathBuf {
@@ -313,6 +314,7 @@ impl Controller {
             restart_hidden: Cell::new(false),
             created_at: Instant::now() - Duration::from_secs(60),
             restart: RefCell::new(None),
+            watcher: RefCell::new(None),
         }
     }
 
@@ -342,6 +344,7 @@ impl Controller {
             restart_hidden: Cell::new(false),
             created_at: Instant::now(),
             restart: RefCell::new(None),
+            watcher: RefCell::new(None),
         }
     }
 
@@ -478,6 +481,7 @@ impl Controller {
             Ok(TransferStart::Pending(pending)) => self.inner.borrow_mut().pending = Some(pending),
             Ok(TransferStart::SilentUnavailable) => {
                 self.inner.borrow_mut().state.fallback_mandatory_to_prompt();
+                self.cancel_update_watcher();
                 api::unregister_restart();
             }
             Err(error) => {
@@ -489,6 +493,7 @@ impl Controller {
                 inner.state.downloaded = false;
                 inner.state.auto_mandatory_active = false;
                 drop(inner);
+                self.cancel_update_watcher();
                 api::unregister_restart();
             }
         }
@@ -547,7 +552,38 @@ impl Controller {
             inner.state.failure = Some(error);
             return;
         }
+        // 在调用商店安装前先预武装脱离包身份的重启监视器，防止 Store 以
+        // `ForceTargetApplicationShutdownOption` 直接强杀进程后漏走 Restart Manager。
+        self.arm_update_watcher(hidden);
         self.start_transfer();
+    }
+
+    fn arm_update_watcher(&self, hidden: bool) {
+        self.cancel_update_watcher();
+        match restart::Job::start_watch(hidden) {
+            Ok(mut job) => match job.wait_ready(Duration::from_millis(1500)) {
+                Ok(()) => {
+                    self.watcher.replace(Some(job));
+                    crate::diagnostics::event(
+                        "store_restart_watcher_armed",
+                        if hidden { "background" } else { "foreground" },
+                    );
+                }
+                Err(error) => {
+                    job.cancel();
+                    crate::diagnostics::event("store_restart_watcher_failed", &error);
+                }
+            },
+            Err(error) => {
+                crate::diagnostics::event("store_restart_watcher_failed", &error);
+            }
+        }
+    }
+
+    fn cancel_update_watcher(&self) {
+        if let Some(mut job) = self.watcher.borrow_mut().take() {
+            job.cancel();
+        }
     }
 
     pub fn restart_wait_secs(&self) -> Option<u8> {
@@ -586,7 +622,18 @@ impl Controller {
 
     pub fn restart(&self) {
         if !matches!(self.view().phase, Phase::Installed | Phase::RestartFailed)
-            || self.restart.borrow().is_some() { return; }
+            || self.restart.borrow().is_some()
+        {
+            return;
+        }
+        if let Some(mut watcher) = self.watcher.borrow_mut().take() {
+            if watcher.authorize_restart().is_ok() {
+                api::unregister_restart();
+                self.inner.borrow_mut().state.phase = Phase::Restarting;
+                return;
+            }
+            watcher.cancel();
+        }
         let result = restart::Job::start(self.restart_hidden.get());
         match result {
             Ok(job) => {
@@ -634,6 +681,7 @@ impl Controller {
         if self.in_api.get() || self.installing() || self.view().phase == Phase::Unsupported {
             return;
         }
+        self.cancel_update_watcher();
         let pending = self.inner.borrow_mut().pending.take();
         if let Some(pending) = pending {
             pending.cancel();
@@ -846,6 +894,7 @@ impl Controller {
                     inner.state.auto_mandatory_active = false;
                     drop(inner);
                     if installing {
+                        self.cancel_update_watcher();
                         api::unregister_restart();
                     }
                 }
@@ -864,6 +913,7 @@ impl Controller {
                     }
                     drop(inner);
                     if installing {
+                        self.cancel_update_watcher();
                         api::unregister_restart();
                     }
                 }
@@ -902,6 +952,12 @@ impl Controller {
 
     pub fn shutdown(&self) {
         self.restart.replace(None);
+        if self.installing() {
+            // 安装/重启阶段退出时保留预武装监视器，由系统或监视器接管拉起新版本。
+            let _ = self.watcher.borrow_mut().take();
+        } else {
+            self.cancel_update_watcher();
+        }
         let pending = self.inner.borrow_mut().pending.take();
         if let Some(pending) = pending {
             if !self.installing() {

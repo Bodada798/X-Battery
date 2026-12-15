@@ -2403,6 +2403,7 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "MACHENIKE L7 Air 1K", vid: 0x320f, pid: 0x226f, usage_page: 0xff1c, usage: 0x0092, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::MachenikeL7Air },
     ProtoEntry { name: "Keychron Nape Pro", vid: 0x3434, pid: 0x0440, usage_page: 0xff60, usage: 0x0061, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::KeychronNapePro },
     ProtoEntry { name: "2.4G 无线鼠标（1EA7）", vid: 0x1ea7, pid: 0x0066, usage_page: 0xffb5, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RaigorB5 },
+    ProtoEntry { name: "Inphic 2.4G Mouse", vid: 0x32c2, pid: 0x0064, usage_page: 0xffb5, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RaigorB5 },
     ProtoEntry { name: "2.4G 无线鼠标（32C2）", vid: 0x32c2, pid: 0x0066, usage_page: 0xffb5, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RaigorB5 },
     ProtoEntry { name: "2.4G 无线鼠标（HS6219）", vid: 0x32c2, pid: 0x0027, usage_page: 0xff0f, usage: 0x0001, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::Hs6219 },
     ProtoEntry { name: "DURGOD K330W", vid: 0x2f68, pid: 0x8041, usage_page: 0xffc2, usage: 0x0002, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::DurgodK330w },
@@ -2499,7 +2500,7 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "iKF-V11 Pro 2.0", vid: 0x38b1, pid: 0x3419, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::IkfLinkCodec },
     ProtoEntry { name: "iKF Wireless Headset", vid: 0x38b1, pid: 0x3412, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::IkfLinkCodec },
     ProtoEntry { name: "Akko / 御斧 Y98 / 达摩鲨 K7 Pro", vid: 0x25a7, pid: 0x2420, usage_page: 0x0001, usage: 0x0006, mi: Some(0), family: DeviceFamily::Keyboard, proto: ProtoKind::AkkoYzw },
-    ProtoEntry { name: "DARKRIM SHADOW", vid: 0x3654, pid: 0x6901, usage_page: 0xff02, usage: 0x0002, mi: Some(3), family: DeviceFamily::Headset, proto: ProtoKind::DarkrimShadow },
+    ProtoEntry { name: "DARKRIM SHADOW", vid: 0x3654, pid: 0x6901, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::DarkrimShadow },
     ProtoEntry { name: "VGN ZHOU", vid: 0x372e, pid: 0x10bb, usage_page: 0x000c, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::VgnZhou55 },
     ProtoEntry { name: "Lomz Clear W", vid: 0x2b0d, pid: 0x0168, usage_page: 0xffff, usage: 0x0000, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::VgnZhou55 },
     ProtoEntry { name: "血手幽灵 R72 Pro Duo（充电基站）", vid: 0x1956, pid: 0x3064, usage_page: 0xff02, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::BloodyR72Direct },
@@ -2522,6 +2523,7 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "AJAZZ 8K", vid: 0x997c, pid: 0x7003, usage_page: 0xff10, usage: 0x0010, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::Ajazz997c },
     ProtoEntry { name: "VGN 蜻蜓 F1 V2 SE+", vid: 0x391d, pid: 0x1a2e, usage_page: 0xff04, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::BytechUni21 },
     ProtoEntry { name: "Scyrox V12L", vid: 0x395a, pid: 0x0004, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::ScyroxV12 },
+    ProtoEntry { name: "Scyrox V12M", vid: 0x395a, pid: 0x0006, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::ScyroxV12 },
     ProtoEntry { name: "Scyrox V12M Ultra", vid: 0x395a, pid: 0x000a, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::ScyroxV12 },
     ProtoEntry { name: "MicLink AiMouse", vid: 0x248a, pid: 0x60ab, usage_page: 0xff91, usage: 0x0000, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::MicLinkAiMouse },
     ProtoEntry { name: "NUT108 2.4G", vid: 0x342d, pid: 0xe554, usage_page: 0xff60, usage: 0x0061, mi: Some(2), family: DeviceFamily::Keyboard, proto: ProtoKind::Nut108SignalRgb },
@@ -2770,10 +2772,12 @@ fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
         ProtoKind::RawmJson { .. } => i.output_len >= 64 && i.input_len >= 64,
         ProtoKind::LogiG325
         | ProtoKind::HuaweiCd28s
-        | ProtoKind::AjazzHechi363c
         | ProtoKind::SknUltraLink8k
         | ProtoKind::AulaX5Mouse
         | ProtoKind::CherryM50 => i.output_len == 64 && i.input_len == 64,
+        ProtoKind::AjazzHechi363c => {
+            i.input_len == 64 && matches!(i.output_len, 64 | 256)
+        }
         ProtoKind::AulaHeadset55 => {
             i.output_len == 64
                 && i.input_len == 64
@@ -2928,18 +2932,39 @@ fn match_entry(i: &HidInterface) -> Option<&'static ProtoEntry> {
     if reserved_by_rog(i) {
         return None;
     }
-    TABLE.iter().find(|entry| {
+    let matches_usage = |entry: &ProtoEntry| {
         i.vendor_id == entry.vid
-            && (entry.pid == 0 || i.product_id == entry.pid)
             && match entry.usage_page {
                 0 => true,
                 0xffff => i.usage_page >= 0xff00,
                 up => i.usage_page == up,
             }
             && (entry.usage == 0 || i.usage == entry.usage)
+    };
+    let matches_iface = |entry: &&ProtoEntry| {
+        matches_usage(entry)
             && entry.mi.is_none_or(|mi| path_has_mi(&i.path, mi))
             && capacities_match(entry.proto, i)
-    })
+    };
+    // 精确 PID 条目始终优先于 pid == 0 的厂商通配条目；
+    // 若表中已为该 VID/PID 的同一 Usage 集合声明精确条目，则不再回退到通配条目，
+    // 既避免同一设备辅助接口（如 3654:6901 的 64B FF02:0002）生成重复卡片，
+    // 又不影响共享 VID 下不同 Usage 集合的通配识别（如 362D FF0A / 374A usage=2）。
+    if let Some(exact) = TABLE
+        .iter()
+        .find(|entry| entry.pid != 0 && entry.pid == i.product_id && matches_iface(entry))
+    {
+        return Some(exact);
+    }
+    if TABLE
+        .iter()
+        .any(|entry| entry.pid != 0 && entry.pid == i.product_id && matches_usage(entry))
+    {
+        return None;
+    }
+    TABLE
+        .iter()
+        .find(|entry| entry.pid == 0 && matches_iface(entry))
 }
 
 fn target(i: &HidInterface, entry: &ProtoEntry) -> Target {
@@ -2948,6 +2973,7 @@ fn target(i: &HidInterface, entry: &ProtoEntry) -> Target {
     t.name = if product.is_empty()
         || product.eq_ignore_ascii_case("Wireless Receiver")
         || product.eq_ignore_ascii_case("2.4G Wireless Receiver")
+        || product.eq_ignore_ascii_case("USB Composite Device")
     {
         entry.name.into()
     } else {
@@ -4591,6 +4617,10 @@ fn parse_raigor_b5(frame: &[u8]) -> Option<Parsed> {
     }
     if frame[1] == 0x05 && frame[2] == 0x94 && (1..=100).contains(&frame[6]) {
         return Some(exact_battery(frame[6], None, None));
+    }
+    // 英菲克 / 公版 0064 接收器 B5 01 电量应答：`B5 01 01 <pct> ...`
+    if frame[1] == 0x01 && frame[2] == 0x01 && frame[3] <= 100 {
+        return Some(exact_battery(frame[3], None, None));
     }
     None
 }
@@ -6518,7 +6548,7 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
         }
         ProtoKind::AjazzHechi363c => {
             let mut dev = HidDevice::open(i)?;
-            let mut req = [0u8; 64];
+            let mut req = vec![0u8; usize::from(i.output_len)];
             req[..3].copy_from_slice(&[0x0b, 0x13, 0x00]);
             let resp = transact_any(&mut dev, &req, 500, |r| parse_ajazz_hechi_363c(r).is_some())
                 .ok_or(UNAVAILABLE)?;
@@ -6777,6 +6807,21 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
                 return Ok(parsed);
             }
             let mut dev = HidDevice::open(i)?;
+            if i.product_id == 0x0064 {
+                let req_inphic = [0xb5u8, 0x01, 0, 0, 0, 0, 0, 0];
+                if let Some(resp) = dev
+                    .transact_control_output_armed(&req_inphic, 800, |r| {
+                        parse_raigor_b5(r).is_some()
+                    })
+                    .or_else(|| {
+                        dev.transact(&req_inphic, 400, |r| parse_raigor_b5(r).is_some())
+                    })
+                {
+                    if let Some(parsed) = parse_raigor_b5(&resp) {
+                        return Ok(parsed);
+                    }
+                }
+            }
             let req = [0xb5u8, 0x05, 0, 0, 0, 0, 0, 0];
             let resp = transact_any(&mut dev, &req, 400, |r| parse_raigor_b5(r).is_some())
                 .ok_or(UNAVAILABLE)?;
@@ -8617,5 +8662,47 @@ mod tests {
         );
         assert!(match_entry(&iface(0x24ae, 0x1205, 0xff00, 0x0002, 1, (7, 0, 0))).is_none());
         assert!(match_entry(&iface(0x24ae, 0x1851, 0xff00, 0x0002, 1, (7, 0, 0))).is_none());
+
+        // 8. 精确 PID 优先级与议题 #110 / #106 / #101 回归验证
+        let mut darkrim_65 = iface(0x3654, 0x6901, 0xff02, 0x0002, 3, (65, 65, 0));
+        darkrim_65.product = "USB Composite Device".into();
+        let dr_entry = match_entry(&darkrim_65).expect("3654:6901 65B 应命中 DarkrimShadow");
+        assert_eq!(dr_entry.name, "DARKRIM SHADOW");
+        assert_eq!(target(&darkrim_65, dr_entry).name, "DARKRIM SHADOW");
+        // 同设备的 64B 辅助接口不得再落入 JieliTlv 通配条目生成重复卡片
+        assert!(match_entry(&iface(0x3654, 0x6901, 0xff02, 0x0002, 3, (64, 64, 0))).is_none());
+        // 同 VID 下其他精确条目也不得被 pid=0 通配条目屏蔽
+        assert_eq!(
+            match_entry(&iface(0x3654, 0x4255, 0xff02, 0x0002, 3, (65, 65, 0))).map(|e| e.name),
+            Some("DaiLing G4")
+        );
+        let mut l7_mix = iface(0x248a, 0xff4c, 0x008c, 0x0001, 1, (64, 64, 64));
+        l7_mix.product = "Machenike L7 Mix".into();
+        assert_eq!(match_entry(&l7_mix).map(|e| e.name), Some("Machenike L7 Mix"));
+        // 未知 3654 耳机仍可正常落入 JieliTlv 通配条目
+        assert_eq!(
+            match_entry(&iface(0x3654, 0x9999, 0xff02, 0x0002, 3, (64, 64, 0))).map(|e| e.name),
+            Some("Jieli Wireless Headset")
+        );
+        // #108 阿斯盾 G03 Ultra 8K Dongle (363C:FF9F, FFA0:0002, input=64 output=256)
+        assert_eq!(
+            match_entry(&iface(0x363c, 0xff9f, 0xffa0, 0x0002, 2, (64, 256, 0))).map(|e| e.name),
+            Some("AUSDOM G03 Ultra")
+        );
+        // #106 赛洛斯 V12M (395A:0006)
+        assert_eq!(
+            match_entry(&iface(0x395a, 0x0006, 0xff00, 0x0002, 1, (64, 64, 0))).map(|e| e.name),
+            Some("Scyrox V12M")
+        );
+        // #101 英菲克 32C2:0064 (FFB5:0001 8B) 与 B5 01 应答解析
+        assert_eq!(
+            match_entry(&iface(0x32c2, 0x0064, 0xffb5, 0x0001, 1, (8, 8, 0))).map(|e| e.name),
+            Some("Inphic 2.4G Mouse")
+        );
+        assert_eq!(
+            parse_raigor_b5(&[0xb5, 0x01, 0x01, 78, 0, 0, 0, 0]),
+            Some(exact_battery(78, None, None))
+        );
+        assert_eq!(parse_raigor_b5(&[0xb5, 0x01, 0x00, 0, 0, 0, 0, 0]), None);
     }
 }

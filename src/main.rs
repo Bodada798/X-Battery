@@ -142,6 +142,7 @@ fn main() -> ExitCode {
         if let Some(old_path) = cleanup_old {
             store::portable::spawn_cleanup_old(old_path);
         }
+        store::restart::cleanup_staged_helpers();
         return run_gui(launch);
     }
 
@@ -214,7 +215,7 @@ fn main() -> ExitCode {
     }
 }
 
-const SINGLE_INSTANCE_MUTEX: &str = "Local\\RogMouseCtl_SingleInstance_Mutex";
+pub(crate) const SINGLE_INSTANCE_MUTEX: &str = "Local\\RogMouseCtl_SingleInstance_Mutex";
 const ERROR_ALREADY_EXISTS: u32 = 183;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

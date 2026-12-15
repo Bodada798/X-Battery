@@ -39,6 +39,11 @@ fn evo_dongle_model(product: &str) -> Option<(&'static str, EvoProtocol)> {
     let trimmed = product.trim();
     if trimmed.eq_ignore_ascii_case("EVO80 2.4G") || trimmed.eq_ignore_ascii_case("EVO80") {
         Some(("EVO80", EvoProtocol::Via))
+    } else if trimmed.eq_ignore_ascii_case("EVO75 2.4G")
+        || trimmed.eq_ignore_ascii_case("EVO75-2.4G")
+        || trimmed.eq_ignore_ascii_case("EVO75")
+    {
+        Some(("EVO75", EvoProtocol::Via))
     } else if trimmed.eq_ignore_ascii_case("WAVE75-2.4G")
         || trimmed.eq_ignore_ascii_case("WAVE75 2.4G")
         || trimmed.eq_ignore_ascii_case("WAVE 75 2.4G")
@@ -461,6 +466,29 @@ mod tests {
         assert_eq!(fallback_cmds, [0x10, 0x10, 0x11, 8]);
         assert_eq!(via_proto, Some(EvoProtocol::Via));
         assert_eq!(via_snap.battery.unwrap().percent, Some(67));
+    }
+
+    #[test]
+    fn evo75_36b0_3002_supports_via_and_falls_back_to_pmo() {
+        let mut evo75 = interface(Kind::Evo80, "evo75");
+        evo75.product = "EVO75 2.4G".into();
+        assert!(control(&evo75, Kind::Evo80));
+        let t = target(&evo75, Kind::Evo80);
+        assert_eq!(t.name, "EVO75");
+
+        let (via_snap, via_proto) = read_with(&t, Kind::Evo80, None, |_, command, _| {
+            (command == 8).then(|| via_reply(74))
+        }).unwrap();
+        assert_eq!(via_proto, Some(EvoProtocol::Via));
+        assert_eq!(via_snap.target.name, "EVO75");
+        assert_eq!(via_snap.battery.unwrap().percent, Some(74));
+
+        // 若 VIA 不响应，自动回退 PMO 协议。
+        let (pmo_snap, pmo_proto) = read_with(&t, Kind::Evo80, None, |_, command, _| {
+            if command == 8 { None } else { Some(pmo_reply(command, 63)) }
+        }).unwrap();
+        assert_eq!(pmo_proto, Some(EvoProtocol::Pmo));
+        assert_eq!(pmo_snap.battery.unwrap().percent, Some(63));
     }
 
     #[test]
