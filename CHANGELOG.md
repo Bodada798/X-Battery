@@ -1,5 +1,15 @@
 # 更新日志
 
+## 1.5.30
+
+- 新增联想拯救者 Legion M7（`17EF:6166`/`6168`）、M5（`17EF:617E`/`617D`）与 M5 Pro（`17EF:618B`/`618A`）无线/有线鼠标电量支持（依据官方驱动 520B Feature `0x09` 协议，#114）。
+- 新增迈从 MCHOSE K7 V2 Ultra+（`3837:1018`）2.4G 鼠标电量支持（#115）。
+- 新增 FEKER JEET65（`36B0:3002` `VTER 2.4G`）、URX Core75 Wireless 与 PMO Aurora80（`Aurora80 RGB`）无线键盘电量支持（#116）。
+- 持续扩展外设适配库（新增 **10 种只读协议通道、95+ 精确设备 PID**）：
+  - **鼠标**：G-Wolves 全系 60 个型号（新增 40 款旧协议 `02 8F` 机型如 HTX Mini / Fenrir / Fenrir Max / VUK / HTS Ultra / HTS Plus / HTX / HSK Pro / HSK Plus / HSK Lite / HTR / HT-S2 等，并补齐 20 款新协议精确型号名）；ATK 8K L0 / M1 / PHANTOM（`373B:124F`/`12F5`）；Sprime PM1 全系 5 PID；Scyrox V8s（`395A:000E`）；由刃 破荒零 PONG ZERO 有线版（`373E:0085`）；Angry Miao AM Infinity 8K（`3151:5007`）；Press Play ICARUS V2 Nearlink（`7768:6434`）；NZXT Lift Elite 有线版（`1E71:2129`）；VAXEE 4K 接收器与全系通配支持（`3057:*`）。
+  - **耳机 / 键盘**：JBL Quantum HIDv3 家族 14 个 PID（Quantum 520 / 520X / 650 / 650X / 850 / 950 / 950X Wireless 有线与接收器）与 Quantum 350 / 360 / 610 Wireless；弱水时砂 ROSE FIRST ANGEL（`38FF:0001`）；西伯利亚 XIBERIA K03S（`10D6:4801` 与 `36F9:F016` 升级 `55 10 01` 状态查询及 `55 10 09` 主动上报）；Logitech G930（`046D:0A1F`）；ilovbee B75pro / VK87（`3151:504E` 含休眠状态识别）。
+- 修复海盗船 Corsair Bragi 无线耳机（HS80 Max / Void v2 Wireless 等）偶发串台回包误报 0% 的问题，并为 HS80 Max（`1B1C:0A97`）与 Void v2 Wireless（`1B1C:2A08`）开启实时充电状态查询。
+
 ## 1.5.29
 
 - 修复微软商店（MSIX）版本在软件内安装更新后无法自动重启的问题：更新安装前通过 `PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY` 预置脱离包作业对象的重启监听守护副本，即使商店采用强制结束进程模式完成升级，也能在升级结束后自动拉起新版本并防止重复多开。

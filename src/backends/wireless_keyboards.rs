@@ -44,6 +44,20 @@ fn evo_dongle_model(product: &str) -> Option<(&'static str, EvoProtocol)> {
         || trimmed.eq_ignore_ascii_case("EVO75")
     {
         Some(("EVO75", EvoProtocol::Via))
+    } else if trimmed.eq_ignore_ascii_case("VTER 2.4G")
+        || trimmed.eq_ignore_ascii_case("VTER-2.4G")
+        || trimmed.eq_ignore_ascii_case("VTER")
+    {
+        Some(("VTER 2.4G", EvoProtocol::Via))
+    } else if trimmed
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .eq_ignore_ascii_case("URX Core75 Wireless")
+    {
+        Some(("URX Core75", EvoProtocol::Via))
+    } else if trimmed.eq_ignore_ascii_case("Aurora80 RGB") {
+        Some(("PMO Aurora80", EvoProtocol::Pmo))
     } else if trimmed.eq_ignore_ascii_case("WAVE75-2.4G")
         || trimmed.eq_ignore_ascii_case("WAVE75 2.4G")
         || trimmed.eq_ignore_ascii_case("WAVE 75 2.4G")
@@ -489,6 +503,18 @@ mod tests {
         }).unwrap();
         assert_eq!(pmo_proto, Some(EvoProtocol::Pmo));
         assert_eq!(pmo_snap.battery.unwrap().percent, Some(63));
+
+        // #116 FEKER JEET65（VTER 2.4G 共享 36B0:3002 接收器）
+        let mut vter = interface(Kind::Evo80, "vter");
+        vter.product = "VTER 2.4G".into();
+        assert!(control(&vter, Kind::Evo80));
+        let vt = target(&vter, Kind::Evo80);
+        assert_eq!(vt.name, "VTER 2.4G");
+        let (vter_snap, vter_proto) = read_with(&vt, Kind::Evo80, None, |_, command, _| {
+            if command == 8 { None } else { Some(pmo_reply(command, 88)) }
+        }).unwrap();
+        assert_eq!(vter_proto, Some(EvoProtocol::Pmo));
+        assert_eq!(vter_snap.battery.unwrap().percent, Some(88));
     }
 
     #[test]
@@ -540,5 +566,22 @@ mod tests {
         let mut replacement = semico.clone(); replacement.serial = "replacement".into();
         cache.prune(&[replacement.clone()], Kind::Semico);
         assert_eq!(cache.preferred(&cache_key(&replacement, Kind::Semico), now).unwrap(), None);
+    }
+
+    #[test]
+    fn urx_core75_and_pmo_aurora80_dongle_names_match_expected_protocols() {
+        assert_eq!(
+            evo_dongle_model("URX Core75 Wireless"),
+            Some(("URX Core75", EvoProtocol::Via))
+        );
+        assert_eq!(
+            evo_dongle_model("  urx   core75   wireless "),
+            Some(("URX Core75", EvoProtocol::Via))
+        );
+        assert_eq!(
+            evo_dongle_model("Aurora80 RGB"),
+            Some(("PMO Aurora80", EvoProtocol::Pmo))
+        );
+        assert_eq!(evo_dongle_model("Unknown 36B0 Keyboard"), None);
     }
 }

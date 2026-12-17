@@ -1,6 +1,5 @@
-1.5.29
+1.5.30
 
-- 修复微软商店版本更新安装后无法自动重启的问题：即使商店以强制关闭进程的方式升级，也能在更新完成后自动重新启动新版本。
-- 修复寸渊影弑 DARKRIM SHADOW（3654:6901）耳机被通配条目屏蔽及重复卡片的问题，同时解除 DaiLing G4、机械师 L7 Mix 等多款机型的通配屏蔽。
-- 修复阿斯盾 G03 Ultra 8K 接收器（363C:FF9F）及同系列 8K 接收器 256 字节输出报告兼容问题。
-- 新增赛洛斯 Scyrox V12M（395A:0006）、塔塔次方 EVO75 2.4G（36B0:3002）与英菲克 2.4G 鼠标（32C2:0064）电量支持。
+- 新增联想拯救者 Legion M7 / M5 / M5 Pro（17EF:6166 等 6 款 PID）、迈从 MCHOSE K7 V2 Ultra+（3837:1018）与 FEKER JEET65 / VTER 2.4G / URX Core75 / PMO Aurora80 无线键鼠电量支持。
+- 大幅扩展外设适配库（新增 95+ 精确设备 PID）：覆盖 G-Wolves 全系 60 个型号（含 40 款旧协议机型）、JBL Quantum 350/360/610 与 HIDv3 家族 14 个型号（520/650/850/950 系列）、ATK 8K L0/M1/PHANTOM、Sprime PM1、Scyrox V8s、由刃 PONG ZERO 有线版、AM Infinity 8K、Press Play ICARUS V2、NZXT Lift Elite 有线版、VAXEE 4K 接收器、弱水时砂 ROSE FIRST ANGEL、西伯利亚 K03S、Logitech G930 与 ilovbee B75pro/VK87。
+- 修复海盗船 Corsair Bragi 无线耳机偶发 0% 误报问题，并为 HS80 Max 与 Void v2 Wireless 开启实时充电状态显示。

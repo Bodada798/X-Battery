@@ -291,6 +291,28 @@ enum ProtoKind {
     RapooVt9Passive,
     /// 雷柏 V700DIY-98 长续航版键盘（24AE:1924/4824，FF00:0002/000E 零写入监听 `0xBD 01` / `0x07`）。
     RapooV700Passive,
+    /// 联想拯救者 Legion M7 / M5 / M5 Pro（17EF，FF02:0002 Feature `0x09` 520B：`0x07` 在线 + `0x09` 电量）。
+    LenovoLegion520 { wireless: bool },
+    /// ATK 8K L0 / M1 / PHANTOM（373B:124F/12F5，FF05:0001 64B `08 <sum> 72 02 00 01 07/0F 01`）。
+    AtkPhantom8k,
+    /// 弱水时砂 ROSESELSA ROSE FIRST ANGEL（38FF:0001，FF66:0001 MI_03 64B `FF seq 02 FA 0C sum AA`）。
+    RoseFirstAngel,
+    /// ilovbee B75pro / VK87（3151:504E，FFFF:0002 MI_02 65B Feature `00 F7` 含休眠位 `buf[4]`）。
+    IlovbeeRongyuanF7,
+    /// 西伯利亚 XIBERIA K03S（10D6:4801 / 36F9:F016，FF90:0001 64B `55 10 01` 含 `55 10 09` 主动上报）。
+    XiberiaK03s,
+    /// JBL Quantum HIDv3 无线耳机家族（0ECB，FF12 Feature `88 00 DD 01 00 01 00 02 00 0D 00` → Input `86`）。
+    JblHidV3,
+    /// JBL Quantum 350 / 360 / 610（0ECB，零写入 `GetFeature(0x68)` 链路 + `GetFeature(0x49)` 电量）。
+    JblQuantum350,
+    /// G-Wolves 旧协议无线鼠标（33E4，65B Feature `00 00 02 8F <0|1>` → `A1 02 8F`）。
+    GwolvesOld { cable: bool },
+    /// Angry Miao AM Infinity 8K 鼠标（3151:5007，FFFF:0002 Feature `00 F7` → `GetFeature(0x05)`）。
+    AmInfinity8k,
+    /// Press Play ICARUS V2 Nearlink（7768:6434，FFB2:0001 64B `06 05` → `06 05 26`）。
+    PressPlayIcarusV2,
+    /// Logitech G930 Wireless（046D:0A1F，FF00:0001 64B Feature `FF 09 00 FD F4 10 05 B1 BF A0 04`）。
+    LogitechG930,
 }
 
 #[derive(Clone, Copy)]
@@ -329,7 +351,7 @@ const TABLE: &[ProtoEntry] = &[
         usage: 0,
         mi: Some(4),
         family: DeviceFamily::Headset,
-        proto: ProtoKind::CorsairBragi { route: 0x09, query_charging: false },
+        proto: ProtoKind::CorsairBragi { route: 0x09, query_charging: true },
     },
     ProtoEntry {
         name: "Corsair Virtuoso Max",
@@ -399,7 +421,7 @@ const TABLE: &[ProtoEntry] = &[
         usage: 0x0001,
         mi: None,
         family: DeviceFamily::Headset,
-        proto: ProtoKind::CorsairBragi { route: 0x09, query_charging: false },
+        proto: ProtoKind::CorsairBragi { route: 0x09, query_charging: true },
     },
     ProtoEntry {
         name: "Corsair HS80 RGB Wireless",
@@ -667,6 +689,11 @@ const TABLE: &[ProtoEntry] = &[
         family: DeviceFamily::Mouse,
         proto: ProtoKind::VaxeeFeature,
     },
+    ProtoEntry { name: "VAXEE 4K Receiver", vid: 0x3057, pid: 0x1001, usage_page: 0xff05, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::VaxeeFeature },
+    ProtoEntry { name: "VAXEE 4K Receiver", vid: 0x3057, pid: 0x1002, usage_page: 0xff05, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::VaxeeFeature },
+    ProtoEntry { name: "VAXEE 4K Receiver", vid: 0x3057, pid: 0x2001, usage_page: 0xff05, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::VaxeeFeature },
+    ProtoEntry { name: "VAXEE 4K Receiver", vid: 0x3057, pid: 0x2002, usage_page: 0xff05, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::VaxeeFeature },
+    ProtoEntry { name: "VAXEE Wireless Mouse", vid: 0x3057, pid: 0, usage_page: 0xff05, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::VaxeeFeature },
     ProtoEntry {
         name: "Cooler Master MM712 / MM731",
         vid: 0x2516,
@@ -1197,6 +1224,16 @@ const TABLE: &[ProtoEntry] = &[
         name: "NZXT Lift Elite Wireless",
         vid: 0x1e71,
         pid: 0x2101,
+        usage_page: 0xffca,
+        usage: 0x0001,
+        mi: None,
+        family: DeviceFamily::Mouse,
+        proto: ProtoKind::NzxtLiftElite,
+    },
+    ProtoEntry {
+        name: "NZXT Lift Elite (USB)",
+        vid: 0x1e71,
+        pid: 0x2129,
         usage_page: 0xffca,
         usage: 0x0001,
         mi: None,
@@ -2357,7 +2394,8 @@ const TABLE: &[ProtoEntry] = &[
     // ── 西伯利亚 XIBERIA 无线耳机家族（36F9:F002 由 xiberia 后端独占）──
     ProtoEntry { name: "XIBERIA Wireless Headset", vid: 0x36f9, pid: 0xc001, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::Xiberia55 },
     ProtoEntry { name: "XIBERIA T7", vid: 0x36f9, pid: 0xf008, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::Xiberia55 },
-    ProtoEntry { name: "XIBERIA K03S", vid: 0x36f9, pid: 0xf016, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::Xiberia55 },
+    ProtoEntry { name: "XIBERIA K03S", vid: 0x36f9, pid: 0xf016, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::XiberiaK03s },
+    ProtoEntry { name: "XIBERIA K03S", vid: 0x10d6, pid: 0x4801, usage_page: 0xff90, usage: 0x0001, mi: Some(0), family: DeviceFamily::Headset, proto: ProtoKind::XiberiaK03s },
     ProtoEntry { name: "XIBERIA T10", vid: 0x36f9, pid: 0xf001, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::Xiberia55 },
     ProtoEntry { name: "XIBERIA S21GS", vid: 0x36f9, pid: 0xf039, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::Xiberia55 },
     ProtoEntry { name: "XIBERIA K03S", vid: 0x36f9, pid: 0xc009, usage_page: 0xff90, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::Xiberia55 },
@@ -2486,6 +2524,12 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "Ninjutso Sora V2", vid: 0x1915, pid: 0xae16, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
     ProtoEntry { name: "Ninjutso Sora V2 8K", vid: 0x1915, pid: 0xae8a, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: true } },
     ProtoEntry { name: "Ninjutso Sora V2 8K", vid: 0x1915, pid: 0xae8c, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: true } },
+    // Sprime PM1（与 Sora V2 共享 05 15 32B Feature 状态协议）
+    ProtoEntry { name: "Sprime PM1 (USB)", vid: 0x1915, pid: 0xac11, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
+    ProtoEntry { name: "Sprime PM1 (USB)", vid: 0x1915, pid: 0xac12, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
+    ProtoEntry { name: "Sprime PM1 (USB)", vid: 0x1915, pid: 0xac13, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
+    ProtoEntry { name: "Sprime PM1", vid: 0x1915, pid: 0xac1c, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
+    ProtoEntry { name: "Sprime PM1", vid: 0x1915, pid: 0xad8c, usage_page: 0xffa0, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::NinjutsoLegacy { compact: false } },
     // ── 第三批上游适配：黑爵 AJ179 NLP / 狼途 M8LED / 机械师 L7 Mix / Lunafury / 达摩鲨 M3 / iKBC / iKF / Akko YZW / DARKRIM / VGN 周听 / 血手幽灵 R72 ──
     ProtoEntry { name: "AJAZZ AJ179 NLP (NearLink)", vid: 0x7768, pid: 0x642e, usage_page: 0xffb2, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::AjazzAj179Nlp },
     ProtoEntry { name: "狼途 M8LED PRO", vid: 0xb6a4, pid: 0x40c1, usage_page: 0xff01, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LangtuM8Led { sxs_w910: false } },
@@ -2525,6 +2569,7 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "Scyrox V12L", vid: 0x395a, pid: 0x0004, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::ScyroxV12 },
     ProtoEntry { name: "Scyrox V12M", vid: 0x395a, pid: 0x0006, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::ScyroxV12 },
     ProtoEntry { name: "Scyrox V12M Ultra", vid: 0x395a, pid: 0x000a, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::ScyroxV12 },
+    ProtoEntry { name: "Scyrox V8s", vid: 0x395a, pid: 0x000e, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::ScyroxV12 },
     ProtoEntry { name: "MicLink AiMouse", vid: 0x248a, pid: 0x60ab, usage_page: 0xff91, usage: 0x0000, mi: Some(2), family: DeviceFamily::Mouse, proto: ProtoKind::MicLinkAiMouse },
     ProtoEntry { name: "NUT108 2.4G", vid: 0x342d, pid: 0xe554, usage_page: 0xff60, usage: 0x0061, mi: Some(2), family: DeviceFamily::Keyboard, proto: ProtoKind::Nut108SignalRgb },
     ProtoEntry { name: "MCHOSE K99 V3 (USB)", vid: 0x3837, pid: 0x2020, usage_page: 0x0001, usage: 0x0000, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::MchoseK99Usb },
@@ -2678,6 +2723,103 @@ const TABLE: &[ProtoEntry] = &[
     ProtoEntry { name: "Rapoo VT9 PRO (USB)", vid: 0x24ae, pid: 0x4405, usage_page: 0xff00, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::RapooVt9Passive },
     ProtoEntry { name: "Rapoo V700DIY-98 长续航版", vid: 0x24ae, pid: 0x1924, usage_page: 0xff00, usage: 0, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::RapooV700Passive },
     ProtoEntry { name: "Rapoo V700DIY-98 长续航版 (USB)", vid: 0x24ae, pid: 0x4824, usage_page: 0xff00, usage: 0, mi: None, family: DeviceFamily::Keyboard, proto: ProtoKind::RapooV700Passive },
+    // 联想拯救者 Legion M7 / M5 / M5 Pro（依据官方 Legion Edge DLL 520B Feature 0x09 协议）
+    ProtoEntry { name: "Lenovo Legion M7", vid: 0x17ef, pid: 0x6166, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LenovoLegion520 { wireless: true } },
+    ProtoEntry { name: "Lenovo Legion M7 (USB)", vid: 0x17ef, pid: 0x6168, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LenovoLegion520 { wireless: false } },
+    ProtoEntry { name: "Lenovo Legion M5", vid: 0x17ef, pid: 0x617e, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LenovoLegion520 { wireless: true } },
+    ProtoEntry { name: "Lenovo Legion M5 (USB)", vid: 0x17ef, pid: 0x617d, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LenovoLegion520 { wireless: false } },
+    ProtoEntry { name: "Lenovo Legion M5 Pro", vid: 0x17ef, pid: 0x618b, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LenovoLegion520 { wireless: true } },
+    ProtoEntry { name: "Lenovo Legion M5 Pro (USB)", vid: 0x17ef, pid: 0x618a, usage_page: 0xff02, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::LenovoLegion520 { wireless: false } },
+    // ── 第六批上游适配：Octans v2.1.16–v2.1.19 + HaloBattery v2.0 + HeadsetControl ──
+    // ATK 8K L0 / M1 / PHANTOM（避开 atk_nano 既有 4 PID）
+    ProtoEntry { name: "ATK 8K L0", vid: 0x373b, pid: 0x124f, usage_page: 0xff05, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::AtkPhantom8k },
+    ProtoEntry { name: "ATK 8K M1", vid: 0x373b, pid: 0x12f5, usage_page: 0xff05, usage: 0x0001, mi: Some(1), family: DeviceFamily::Mouse, proto: ProtoKind::AtkPhantom8k },
+    ProtoEntry { name: "ATK PHANTOM", vid: 0x373b, pid: 0x12f5, usage_page: 0xff05, usage: 0x0001, mi: Some(3), family: DeviceFamily::Mouse, proto: ProtoKind::AtkPhantom8k },
+    // 弱水时砂 ROSE FIRST ANGEL / ilovbee B75pro / VK87 / Angry Miao AM Infinity 8K / Press Play ICARUS V2 / Logitech G930
+    ProtoEntry { name: "ROSE FIRST ANGEL", vid: 0x38ff, pid: 0x0001, usage_page: 0xff66, usage: 0x0001, mi: Some(3), family: DeviceFamily::Headset, proto: ProtoKind::RoseFirstAngel },
+    ProtoEntry { name: "ilovbee B75pro / VK87", vid: 0x3151, pid: 0x504e, usage_page: 0xffff, usage: 0x0002, mi: Some(2), family: DeviceFamily::Keyboard, proto: ProtoKind::IlovbeeRongyuanF7 },
+    ProtoEntry { name: "AM Infinity 8K Mouse", vid: 0x3151, pid: 0x5007, usage_page: 0xffff, usage: 0x0002, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::AmInfinity8k },
+    ProtoEntry { name: "Press Play ICARUS V2 Nearlink", vid: 0x7768, pid: 0x6434, usage_page: 0xffb2, usage: 0x0001, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::PressPlayIcarusV2 },
+    ProtoEntry { name: "Logitech G930", vid: 0x046d, pid: 0x0a1f, usage_page: 0xff00, usage: 0x0001, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::LogitechG930 },
+    // JBL Quantum HIDv3（14 精确 PID）与 Quantum 350 / 360 / 610（3 精确 PID）
+    ProtoEntry { name: "JBL Quantum 650 Wireless", vid: 0x0ecb, pid: 0x2125, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 650 Wireless (USB)", vid: 0x0ecb, pid: 0x2126, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 650X Wireless", vid: 0x0ecb, pid: 0x213b, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 650X Wireless (USB)", vid: 0x0ecb, pid: 0x213d, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 950 Wireless", vid: 0x0ecb, pid: 0x2127, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 950 Wireless (USB)", vid: 0x0ecb, pid: 0x2128, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 950X Wireless", vid: 0x0ecb, pid: 0x213e, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 950X Wireless (USB)", vid: 0x0ecb, pid: 0x2140, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 520 Wireless", vid: 0x0ecb, pid: 0x218d, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 520 Wireless (USB)", vid: 0x0ecb, pid: 0x218e, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 520X Wireless", vid: 0x0ecb, pid: 0x21a7, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 520X Wireless (USB)", vid: 0x0ecb, pid: 0x21a9, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 850 Wireless", vid: 0x0ecb, pid: 0x219a, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 850 Wireless (USB)", vid: 0x0ecb, pid: 0x219b, usage_page: 0xff12, usage: 0, mi: None, family: DeviceFamily::Headset, proto: ProtoKind::JblHidV3 },
+    ProtoEntry { name: "JBL Quantum 350 Wireless", vid: 0x0ecb, pid: 0x206b, usage_page: 0x0001, usage: 0x0000, mi: Some(3), family: DeviceFamily::Headset, proto: ProtoKind::JblQuantum350 },
+    ProtoEntry { name: "JBL Quantum 360 Wireless", vid: 0x0ecb, pid: 0x2115, usage_page: 0x0001, usage: 0x0001, mi: Some(5), family: DeviceFamily::Headset, proto: ProtoKind::JblQuantum350 },
+    ProtoEntry { name: "JBL Quantum 610 Wireless", vid: 0x0ecb, pid: 0x205c, usage_page: 0, usage: 0, mi: Some(5), family: DeviceFamily::Headset, proto: ProtoKind::JblQuantum350 },
+    // G-Wolves 60 精确型号（40 款旧协议 02 8F + 20 款新协议精确命名）
+    ProtoEntry { name: "G-Wolves HTX Mini (USB)", vid: 0x33e4, pid: 0x2708, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HTX Mini", vid: 0x33e4, pid: 0x2717, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves Fenrir (USB)", vid: 0x33e4, pid: 0x3508, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves Fenrir", vid: 0x33e4, pid: 0x3517, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves Fenrir Pro (USB)", vid: 0x33e4, pid: 0x3608, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Fenrir Pro", vid: 0x33e4, pid: 0x3617, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Fenrir Max (USB)", vid: 0x33e4, pid: 0x3708, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves Fenrir Max", vid: 0x33e4, pid: 0x3717, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HTM Plus (USB)", vid: 0x33e4, pid: 0x3808, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves HTM Plus", vid: 0x33e4, pid: 0x3817, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves VUK (USB)", vid: 0x33e4, pid: 0x3908, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves VUK", vid: 0x33e4, pid: 0x3917, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HTS Ultra (USB)", vid: 0x33e4, pid: 0x5308, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HTS Ultra", vid: 0x33e4, pid: 0x5317, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HTS Plus ACE (USB)", vid: 0x33e4, pid: 0x5404, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HTS Plus ACE", vid: 0x33e4, pid: 0x5403, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HTS Plus (USB)", vid: 0x33e4, pid: 0x5408, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HTS Plus", vid: 0x33e4, pid: 0x5417, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HTS Plus", vid: 0x33e4, pid: 0x5407, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HTXU (USB)", vid: 0x33e4, pid: 0x5608, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves HTXU", vid: 0x33e4, pid: 0x5617, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves HTX ACE (USB)", vid: 0x33e4, pid: 0x5704, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HTX ACE", vid: 0x33e4, pid: 0x5703, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HTX (USB)", vid: 0x33e4, pid: 0x5708, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HTX", vid: 0x33e4, pid: 0x5717, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HTX", vid: 0x33e4, pid: 0x5707, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HSK Pro ACE (USB)", vid: 0x33e4, pid: 0x5804, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HSK Pro ACE", vid: 0x33e4, pid: 0x5803, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HSK Pro (USB)", vid: 0x33e4, pid: 0x5808, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HSK Pro", vid: 0x33e4, pid: 0x5817, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HSK Pro", vid: 0x33e4, pid: 0x5807, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HSK Plus ACE (USB)", vid: 0x33e4, pid: 0x5904, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HSK Plus ACE", vid: 0x33e4, pid: 0x5903, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HSK Plus (USB)", vid: 0x33e4, pid: 0x5908, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HSK Plus", vid: 0x33e4, pid: 0x5917, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HSK Plus", vid: 0x33e4, pid: 0x5907, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HSK Pro 2.0 (USB)", vid: 0x33e4, pid: 0x6808, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves HSK Pro 2.0", vid: 0x33e4, pid: 0x6817, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves HSK Lite (USB)", vid: 0x33e4, pid: 0x7204, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HSK Lite", vid: 0x33e4, pid: 0x7203, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HTR (USB)", vid: 0x33e4, pid: 0x7704, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HTR", vid: 0x33e4, pid: 0x7713, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HTR Pro (USB)", vid: 0x33e4, pid: 0x7708, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HTR Pro", vid: 0x33e4, pid: 0x7717, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HT-S2 (USB)", vid: 0x33e4, pid: 0x7904, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HT-S2", vid: 0x33e4, pid: 0x7913, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves HT-S2 Pro (USB)", vid: 0x33e4, pid: 0x7908, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: true } },
+    ProtoEntry { name: "G-Wolves HT-S2 Pro", vid: 0x33e4, pid: 0x7917, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::GwolvesOld { cable: false } },
+    ProtoEntry { name: "G-Wolves Mouse (USB)", vid: 0x33e4, pid: 0x5418, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Mouse (USB)", vid: 0x33e4, pid: 0x5419, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Mouse (USB)", vid: 0x33e4, pid: 0x5219, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Mouse (USB)", vid: 0x33e4, pid: 0x4718, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Mouse (USB)", vid: 0x33e4, pid: 0x4719, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Mouse (USB)", vid: 0x33e4, pid: 0x5618, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Mouse (USB)", vid: 0x33e4, pid: 0x5619, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Mouse (USB)", vid: 0x33e4, pid: 0x3619, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Mouse (USB)", vid: 0x33e4, pid: 0x3519, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Mouse (USB)", vid: 0x33e4, pid: 0x2719, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Mouse (USB)", vid: 0x33e4, pid: 0x4219, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
+    ProtoEntry { name: "G-Wolves Mouse (USB)", vid: 0x33e4, pid: 0x3854, usage_page: 0xffff, usage: 0, mi: None, family: DeviceFamily::Mouse, proto: ProtoKind::Sinowealth65B },
 ];
 
 fn path_has_mi(path: &str, expected: u8) -> bool {
@@ -2832,9 +2974,13 @@ fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
         ProtoKind::DareuHsFeature { .. } | ProtoKind::AkkoYzw => i.feature_len == 65,
         ProtoKind::BetopT9Passive => (2..=512).contains(&i.input_len),
         ProtoKind::NinjutsoLegacy { compact } => {
-            let expected_len = if compact { 74 } else { 704 };
-            let expected_name = if compact { "Ninjutso Sora V2 8K" } else { "Ninjutso Sora V2" };
-            i.feature_len == expected_len && i.product.trim() == expected_name
+            if matches!(i.product_id, 0xac11 | 0xac12 | 0xac13 | 0xac1c | 0xad8c) {
+                i.feature_len >= 32
+            } else {
+                let expected_len = if compact { 74 } else { 704 };
+                let expected_name = if compact { "Ninjutso Sora V2 8K" } else { "Ninjutso Sora V2" };
+                i.feature_len == expected_len && i.product.trim() == expected_name
+            }
         }
         ProtoKind::LangtuM8Led { .. } => i.feature_len == 41,
         ProtoKind::MachenikeL7Mix { .. } => {
@@ -2925,6 +3071,35 @@ fn capacities_match(proto: ProtoKind, i: &HidInterface) -> bool {
         ProtoKind::RapooV700Passive => {
             matches!(i.usage, 0x0002 | 0x000e) && (9..=4096).contains(&i.input_len)
         }
+        ProtoKind::LenovoLegion520 { .. } => i.feature_len == 520 && i.input_len == 8,
+        ProtoKind::AtkPhantom8k => {
+            i.input_len == 64
+                && i.output_len == 64
+                && ((i.product_id == 0x124f && path_has_mi(&i.path, 3) && i.feature_len == 0)
+                    || (i.product_id == 0x12f5
+                        && ((path_has_mi(&i.path, 3) && i.feature_len == 0)
+                            || (path_has_mi(&i.path, 1) && i.feature_len == 32))))
+        }
+        ProtoKind::RoseFirstAngel => {
+            i.input_len == 64
+                && i.output_len == 64
+                && i.feature_len == 0
+                && i.product.trim().eq_ignore_ascii_case("rose first angel")
+        }
+        ProtoKind::IlovbeeRongyuanF7 => {
+            i.feature_len == 65 && i.input_len == 0 && i.output_len == 0
+        }
+        ProtoKind::XiberiaK03s => {
+            i.input_len == 64
+                && i.output_len == 64
+                && (i.vendor_id != 0x36f9 || i.feature_len == 0)
+        }
+        ProtoKind::JblHidV3 => i.feature_len >= 11 && i.input_len >= 16,
+        ProtoKind::JblQuantum350 => i.feature_len >= 2,
+        ProtoKind::GwolvesOld { .. } => i.feature_len == 65,
+        ProtoKind::AmInfinity8k => i.feature_len >= 65,
+        ProtoKind::PressPlayIcarusV2 => i.input_len >= 14 && i.output_len >= 2,
+        ProtoKind::LogitechG930 => i.feature_len >= 64,
     }
 }
 
@@ -5675,6 +5850,237 @@ fn parse_rapoo_v700_passive(raw: &[u8]) -> Option<Parsed> {
     }
 }
 
+fn build_lenovo_legion_520_req(cmd: u8, sub: u8) -> Vec<u8> {
+    let mut req = vec![0u8; 520];
+    req[0] = 0x09;
+    req[2] = cmd;
+    req[3] = sub;
+    req[4] = 0x01;
+    req[6] = 0x01;
+    req[1] = req[2..].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+    req
+}
+
+fn parse_lenovo_legion_520_online(raw: &[u8]) -> Option<bool> {
+    if raw.len() < 9 || raw[0] != 0x09 || raw[2] != 0x07 {
+        return None;
+    }
+    Some(raw[8] != 0)
+}
+
+fn parse_lenovo_legion_520_batt(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() < 9 || raw[0] != 0x09 || raw[2] != 0x09 {
+        return None;
+    }
+    if raw[8] == 0 {
+        return Some(Parsed::Offline);
+    }
+    if raw[8] > 100 {
+        return None;
+    }
+    Some(exact_battery(raw[8], None, None))
+}
+
+fn build_atk_phantom_req(cmd: u8) -> [u8; 64] {
+    let mut req = [0u8; 64];
+    req[0] = 0x08;
+    req[2] = 0x72;
+    req[3] = 0x02;
+    req[4] = 0x00;
+    req[5] = 0x01;
+    req[6] = cmd;
+    req[7] = 0x01;
+    req[1] = req[2..=7].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+    req
+}
+
+fn parse_atk_phantom_data(raw: &[u8], cmd: u8) -> Option<u8> {
+    let d = if raw.len() >= 9 && raw[0] == 0x00 && raw[1] == 0x08 {
+        &raw[1..]
+    } else {
+        raw
+    };
+    if d.len() < 8 || d[0] != 0x08 || d[1] != 0x72 || d[2] != 0x00 || d[5] != cmd {
+        return None;
+    }
+    let payload_len = usize::from(d[6]);
+    if payload_len == 0 || payload_len > d.len() - 7 {
+        return None;
+    }
+    Some(d[7])
+}
+
+fn build_rose_first_angel_req(seq: u8) -> [u8; 64] {
+    let mut req = [0u8; 64];
+    req[0] = 0xff;
+    req[1] = seq;
+    req[2] = 0x02;
+    req[3] = 0xfa;
+    req[4] = 0x0c;
+    req[5] = req[0..=4].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+    req[6] = 0xaa;
+    req
+}
+
+fn parse_rose_first_angel(raw: &[u8], seq: u8) -> Option<Parsed> {
+    if raw.len() != 64 || raw[0] != 0xdd || raw[1] != seq || raw[2] != 0x04 || raw[3] != 0x0c || raw[8] != 0xaa {
+        return None;
+    }
+    let sum = raw[0..=6].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+    if raw[7] != sum {
+        return None;
+    }
+    let decode_part = |b: u8| -> Option<(u8, bool)> {
+        let pct = b & 0x7f;
+        (1..=100).contains(&pct).then_some((pct, (b & 0x80) != 0))
+    };
+    let left = decode_part(raw[4]);
+    let right = decode_part(raw[5]);
+    let chosen = match (left, right) {
+        (Some(l), Some(r)) => if r.0 < l.0 { r } else { l },
+        (Some(l), None) => l,
+        (None, Some(r)) => r,
+        (None, None) => return None,
+    };
+    // bit 7 表示入盒状态，无法区分是否在充电，因此入盒时充电态置 None。
+    let charging = if chosen.1 { None } else { Some(false) };
+    Some(exact_battery(chosen.0, charging, None))
+}
+
+fn parse_ilovbee_rongyuan_f7(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() != 65
+        || raw[0] != 0
+        || raw[1] > 1
+        || raw[2] > 100
+        || raw[3] != 0
+        || raw[4] > 1
+        || raw[5] != 1
+        || raw[6] > 1
+        || raw[7] != 1
+        || raw[8] != 0
+        || raw[9] != 0
+        || raw[10] != 1
+    {
+        return None;
+    }
+    if raw[4] != 0 {
+        return Some(Parsed::Offline);
+    }
+    (raw[2] >= 1).then(|| exact_battery(raw[2], Some(false), None))
+}
+
+fn parse_xiberia_k03s(raw: &[u8], allow_unsolicited: bool) -> Option<Parsed> {
+    if allow_unsolicited && raw.len() >= 5 && raw[0] == 0x55 && raw[1] == 0x10 && raw[2] == 0x09 {
+        let pct = raw[4] & 0x7f;
+        return (1..=100).contains(&pct).then(|| exact_battery(pct, None, None));
+    }
+    if raw.len() < 15
+        || raw[0] != 0x55
+        || raw[1] != 0x10
+        || raw[2] != 0x01
+        || raw[4] > 2
+        || raw[13] > 1
+        || raw[14] > 0x10
+    {
+        return None;
+    }
+    let pct = raw[7] & 0x7f;
+    if pct > 100 {
+        return None;
+    }
+    if raw[4] == 0 {
+        return Some(Parsed::Offline);
+    }
+    (pct >= 1).then(|| exact_battery(pct, None, None))
+}
+
+fn parse_jbl_hidv3(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() < 16
+        || raw[0] != 0x86
+        || raw[1] != 0x00
+        || raw[2] != 0xdd
+        || raw[3] != 0x01
+        || raw[4] != 0x00
+        || raw[5] != 0x01
+        || (raw[10] & 0x80) != 0
+        || raw[11] != 0x0d
+        || raw[12] != 0x00
+    {
+        return None;
+    }
+    if u16::from_le_bytes([raw[13], raw[14]]) < 1 {
+        return None;
+    }
+    let pct = raw[15] & 0x7f;
+    let charging = (raw[15] & 0x80) != 0;
+    (pct <= 100).then(|| exact_battery(pct, Some(charging), None))
+}
+
+fn build_gwolves_old_req(cable: bool) -> [u8; 65] {
+    let mut req = [0u8; 65];
+    req[0] = 0x00;
+    req[1] = 0x00;
+    req[2] = 0x02;
+    req[3] = 0x8f;
+    req[4] = u8::from(!cable);
+    req
+}
+
+fn parse_gwolves_old(raw: &[u8]) -> Option<Parsed> {
+    for off in [1usize, 0usize] {
+        if raw.len() >= off + 6
+            && raw[off] == 0xa1
+            && raw[off + 1] == 0x02
+            && raw[off + 2] == 0x8f
+            && raw[off + 5] <= 100
+        {
+            return Some(exact_battery(raw[off + 5], Some(raw[off + 4] != 0), None));
+        }
+    }
+    None
+}
+
+fn parse_am_infinity_8k(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() < 4 {
+        return None;
+    }
+    if raw[0] == 0x05 {
+        if raw[1] == 0x00 && raw[2] == 0x00 && (1..=100).contains(&raw[3]) {
+            return Some(exact_battery(raw[3], Some(false), None));
+        }
+        return None;
+    }
+    if raw[1] == 0x00 && (1..=100).contains(&raw[2]) {
+        return Some(exact_battery(raw[2], Some(false), None));
+    }
+    None
+}
+
+fn parse_pressplay_icarus_v2(raw: &[u8]) -> Option<Parsed> {
+    let d = if raw.len() >= 15 && raw[0] == 0x00 && raw[1] == 0x06 {
+        &raw[1..]
+    } else {
+        raw
+    };
+    if d.len() < 14 || d[0] != 0x06 || d[1] != 0x05 || d[2] != 0x26 || d[13] > 100 {
+        return None;
+    }
+    Some(exact_battery(d[13], None, None))
+}
+
+fn parse_logitech_g930(raw: &[u8]) -> Option<Parsed> {
+    if raw.len() < 14 {
+        return None;
+    }
+    let val = raw[13];
+    if val == 0 {
+        return None;
+    }
+    let clamped = val.clamp(44, 91);
+    let pct = ((u32::from(clamped - 44) * 100 + 23) / 47).min(100) as u8;
+    Some(estimated_battery(pct, None))
+}
+
 fn read_passive(i: &HidInterface, mut parse: impl FnMut(&[u8]) -> Option<Parsed>) -> Result<Parsed, String> {
     let mut dev = HidDevice::open_read_only(i)?;
     let deadline = Instant::now() + Duration::from_millis(500);
@@ -5705,23 +6111,28 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
         ProtoKind::CorsairBragi { route, query_charging } => {
             let mut dev = HidDevice::open(i)?;
             let req = build_corsair_bragi(route, 0x0f, usize::from(i.output_len));
+            // HeadsetControl #667：忽略麦克风静音(1)/放电态(2)等 <10 的串台回包，避免偶发 0%。
             let resp = dev
-                .transact(&req, QUERY_TIMEOUT_MS, |r| parse_corsair_bragi_raw(r).is_some())
+                .transact(&req, QUERY_TIMEOUT_MS, |r| {
+                    parse_corsair_bragi_raw(r).is_some_and(|v| (10..=1000).contains(&v))
+                })
                 .ok_or(UNAVAILABLE)?;
             let raw = parse_corsair_bragi_raw(&resp).ok_or(UNAVAILABLE)?;
-            if raw == 0 || raw > 1000 {
+            if !(10..=1000).contains(&raw) {
                 return Err(UNAVAILABLE.into());
             }
             let pct = ((u32::from(raw) + 5) / 10).min(100) as u8;
             let charging = if query_charging {
                 let chg_req = build_corsair_bragi(route, 0x10, usize::from(i.output_len));
-                dev.transact(&chg_req, 300, |r| parse_corsair_bragi_raw(r).is_some())
-                    .and_then(|r| parse_corsair_bragi_raw(&r))
-                    .and_then(|v| match v {
-                        1 => Some(true),
-                        2 => Some(false),
-                        _ => None,
-                    })
+                dev.transact(&chg_req, 300, |r| {
+                    parse_corsair_bragi_raw(r).is_some_and(|v| matches!(v, 1 | 2))
+                })
+                .and_then(|r| parse_corsair_bragi_raw(&r))
+                .and_then(|v| match v {
+                    1 => Some(true),
+                    2 => Some(false),
+                    _ => None,
+                })
             } else {
                 None
             };
@@ -7053,8 +7464,9 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
         }
         ProtoKind::BetopT9Passive => read_passive(i, parse_betop_t9),
         ProtoKind::NinjutsoLegacy { compact } => {
-            let cable = i.product_id == 0xae11;
-            if matches!(i.product_id, 0xae1c | 0xae11) {
+            let is_sprime = matches!(i.product_id, 0xac11 | 0xac12 | 0xac13 | 0xac1c | 0xad8c);
+            let cable = matches!(i.product_id, 0xae11 | 0xac11 | 0xac12 | 0xac13);
+            if is_sprime || matches!(i.product_id, 0xae1c | 0xae11) {
                 if let Ok(mut ch5) = feature::FeatureChannel::open_with_length(i, 32) {
                     let mut req = [0u8; 32];
                     req[..5].copy_from_slice(&[0x05, 0x15, 0x00, 0x00, 0x01]);
@@ -7066,6 +7478,9 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
                             }
                         }
                     }
+                }
+                if is_sprime {
+                    return Err(UNAVAILABLE.into());
                 }
             }
             let mut ch5 = feature::FeatureChannel::open_with_length(i, 32)?;
@@ -7605,6 +8020,213 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
         }
         ProtoKind::RapooVt9Passive => read_passive(i, parse_rapoo_vt9_passive),
         ProtoKind::RapooV700Passive => read_passive(i, parse_rapoo_v700_passive),
+        ProtoKind::LenovoLegion520 { wireless } => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, 520)?;
+            if wireless {
+                let online_req = build_lenovo_legion_520_req(0x07, 0x00);
+                for _ in 0..2 {
+                    if ch.send(&online_req, 300).is_ok() {
+                        std::thread::sleep(Duration::from_millis(20));
+                        if let Ok(resp) = ch.receive(0x09, 300) {
+                            if let Some(online) = parse_lenovo_legion_520_online(&resp) {
+                                if !online {
+                                    return Ok(Parsed::Offline);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(30));
+                }
+            }
+            let bat_req = build_lenovo_legion_520_req(0x09, 0x01);
+            for _ in 0..3 {
+                if ch.send(&bat_req, 300).is_ok() {
+                    std::thread::sleep(Duration::from_millis(20));
+                    if let Ok(resp) = ch.receive(0x09, 300) {
+                        if let Some(parsed) = parse_lenovo_legion_520_batt(&resp) {
+                            return Ok(parsed);
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::AtkPhantom8k => {
+            let mut dev = HidDevice::open(i)?;
+            let req = build_atk_phantom_req(0x07);
+            let resp = transact_any(&mut dev, &req, 600, |r| {
+                parse_atk_phantom_data(r, 0x07).is_some_and(|v| v <= 100)
+            })
+            .ok_or(UNAVAILABLE)?;
+            let pct = parse_atk_phantom_data(&resp, 0x07).ok_or(UNAVAILABLE)?;
+            if pct > 100 {
+                return Err(UNAVAILABLE.into());
+            }
+            let chg_req = build_atk_phantom_req(0x0f);
+            let charging = transact_any(&mut dev, &chg_req, 350, |r| {
+                parse_atk_phantom_data(r, 0x0f).is_some()
+            })
+            .and_then(|r| parse_atk_phantom_data(&r, 0x0f))
+            .map(|v| v != 0);
+            Ok(exact_battery(pct, charging, None))
+        }
+        ProtoKind::RoseFirstAngel => {
+            let mut dev = HidDevice::open(i)?;
+            let seq = 0x01u8;
+            let req = build_rose_first_angel_req(seq);
+            let resp = transact_any(&mut dev, &req, 500, |r| {
+                parse_rose_first_angel(r, seq).is_some()
+            })
+            .ok_or(UNAVAILABLE)?;
+            parse_rose_first_angel(&resp, seq).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::IlovbeeRongyuanF7 => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, 65)?;
+            let mut req = [0u8; 65];
+            req[1] = 0xf7;
+            ch.send(&req, 300)?;
+            for _ in 0..3 {
+                std::thread::sleep(Duration::from_millis(16));
+                if let Ok(resp) = ch.receive(0x00, 300) {
+                    if let Some(parsed) = parse_ilovbee_rongyuan_f7(&resp) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::XiberiaK03s => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = [0u8; 64];
+            req[..3].copy_from_slice(&[0x55, 0x10, 0x01]);
+            let allow_unsolicited = i.vendor_id == 0x36f9;
+            let mut unsolicited: Option<Parsed> = None;
+            if let Some(resp) = transact_any(&mut dev, &req, 600, |r| {
+                if allow_unsolicited && unsolicited.is_none() {
+                    if let Some(p) = parse_xiberia_k03s(r, true) {
+                        if r.get(2).copied() == Some(0x09) {
+                            unsolicited = Some(p);
+                            return false;
+                        }
+                    }
+                }
+                parse_xiberia_k03s(r, false).is_some()
+            }) {
+                if let Some(parsed) = parse_xiberia_k03s(&resp, false) {
+                    return Ok(parsed);
+                }
+            }
+            if let Some(parsed) = unsolicited {
+                return Ok(parsed);
+            }
+            // 对 36F9:F016 兼容传统 55 65 固件，避免回退。
+            if i.vendor_id == 0x36f9 {
+                for prefix in [&[0x55u8, 0x65, 0x01, 0x00], &[0x55u8, 0x65, 0x00, 0x00]] {
+                    let mut fallback = [0u8; 64];
+                    fallback[..4].copy_from_slice(prefix);
+                    if let Some(resp) = transact_any(&mut dev, &fallback, 500, |r| {
+                        parse_xiberia_55(r).is_some()
+                    }) {
+                        if let Some(parsed) = parse_xiberia_55(&resp) {
+                            return Ok(parsed);
+                        }
+                    }
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::JblHidV3 => {
+            let flen = usize::from(i.feature_len).max(11);
+            let mut ch = feature::FeatureChannel::open_with_length(i, flen)?;
+            let mut dev = HidDevice::open_read_only(i)?;
+            let mut req = vec![0u8; flen];
+            req[..11].copy_from_slice(&[0x88, 0x00, 0xdd, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x0d, 0x00]);
+            let _ = ch.send(&req, 300);
+            let deadline = Instant::now() + Duration::from_millis(800);
+            for _ in 0..16 {
+                let Some(left) = deadline.checked_duration_since(Instant::now()) else { break; };
+                let Some(frame) = dev.read_report(left.as_millis().clamp(1, 250) as u32) else {
+                    break;
+                };
+                if let Some(parsed) = parse_jbl_hidv3(&frame) {
+                    return Ok(parsed);
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::JblQuantum350 => {
+            let flen = usize::from(i.feature_len).clamp(2, 65);
+            let mut ch = feature::FeatureChannel::open_with_length(i, flen)?;
+            for _ in 0..2 {
+                if let Ok(link) = ch.receive(0x68, 300) {
+                    if link.len() >= 2 && link[0] == 0x68 {
+                        if link[1] != 1 {
+                            return Ok(Parsed::Offline);
+                        }
+                        if let Ok(bat) = ch.receive(0x49, 300) {
+                            if bat.len() >= 2 && bat[0] == 0x49 && bat[1] <= 100 {
+                                return Ok(exact_battery(bat[1], None, None));
+                            }
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::GwolvesOld { cable } => {
+            let mut ch = feature::FeatureChannel::open_with_length(i, 65)?;
+            let req = build_gwolves_old_req(cable);
+            ch.send(&req, 300)?;
+            for _ in 0..8 {
+                std::thread::sleep(Duration::from_millis(50));
+                if let Ok(resp) = ch.receive(0x00, 300) {
+                    if let Some(parsed) = parse_gwolves_old(&resp) {
+                        return Ok(parsed);
+                    }
+                }
+            }
+            Err(UNAVAILABLE.into())
+        }
+        ProtoKind::AmInfinity8k => {
+            let flen = usize::from(i.feature_len).clamp(65, 67);
+            let mut ch = feature::FeatureChannel::open_with_length(i, flen)?;
+            let mut req = vec![0u8; flen];
+            req[0] = 0x00;
+            req[1] = 0xf7;
+            let _ = ch.send(&req, 300);
+            std::thread::sleep(Duration::from_millis(30));
+            let resp = ch.receive(0x05, 300)?;
+            parse_am_infinity_8k(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::PressPlayIcarusV2 => {
+            let mut dev = HidDevice::open(i)?;
+            let mut req = vec![0u8; usize::from(i.output_len).clamp(2, 64)];
+            req[0] = 0x06;
+            req[1] = 0x05;
+            let resp = transact_any(&mut dev, &req, 500, |r| parse_pressplay_icarus_v2(r).is_some())
+                .ok_or(UNAVAILABLE)?;
+            parse_pressplay_icarus_v2(&resp).ok_or_else(|| UNAVAILABLE.into())
+        }
+        ProtoKind::LogitechG930 => {
+            let flen = usize::from(i.feature_len).clamp(64, 65);
+            let mut ch = feature::FeatureChannel::open_with_length(i, flen)?;
+            let mut req = vec![0u8; flen];
+            req[..11].copy_from_slice(&[0xff, 0x09, 0x00, 0xfd, 0xf4, 0x10, 0x05, 0xb1, 0xbf, 0xa0, 0x04]);
+            ch.send(&req, 300)?;
+            let mut last = Vec::new();
+            for step in 0..3 {
+                if let Ok(resp) = ch.receive(0xff, 300) {
+                    last = resp;
+                }
+                if step < 2 {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+            parse_logitech_g930(&last).ok_or_else(|| UNAVAILABLE.into())
+        }
     }
 }
 
@@ -8704,5 +9326,155 @@ mod tests {
             Some(exact_battery(78, None, None))
         );
         assert_eq!(parse_raigor_b5(&[0xb5, 0x01, 0x00, 0, 0, 0, 0, 0]), None);
+
+        // 9. #114 联想拯救者 Legion M7 / M5 / M5 Pro（520B Feature 0x09）
+        let on_req = build_lenovo_legion_520_req(0x07, 0x00);
+        assert_eq!(on_req.len(), 520);
+        assert_eq!(&on_req[..8], &[0x09, 0x09, 0x07, 0x00, 0x01, 0x00, 0x01, 0x00]);
+        let bat_req = build_lenovo_legion_520_req(0x09, 0x01);
+        assert_eq!(&bat_req[..8], &[0x09, 0x0c, 0x09, 0x01, 0x01, 0x00, 0x01, 0x00]);
+        assert_eq!(
+            parse_lenovo_legion_520_online(&[0x09, 0x00, 0x07, 0, 1, 0, 1, 0, 1]),
+            Some(true)
+        );
+        assert_eq!(
+            parse_lenovo_legion_520_online(&[0x09, 0x00, 0x07, 0, 1, 0, 1, 0, 0]),
+            Some(false)
+        );
+        assert_eq!(
+            parse_lenovo_legion_520_batt(&[0x09, 0x00, 0x09, 1, 1, 0, 1, 0, 84]),
+            Some(exact_battery(84, None, None))
+        );
+        assert_eq!(
+            parse_lenovo_legion_520_batt(&[0x09, 0x00, 0x09, 1, 1, 0, 1, 0, 0]),
+            Some(Parsed::Offline)
+        );
+        assert_eq!(
+            match_entry(&iface(0x17ef, 0x6166, 0xff02, 0x0002, 2, (8, 0, 520))).map(|e| e.name),
+            Some("Lenovo Legion M7")
+        );
+
+        // 10. 第六批上游增量：Octans v2.1.16–v2.1.19 + HaloBattery v2.0 + HeadsetControl
+        let atk_req = build_atk_phantom_req(0x07);
+        assert_eq!(&atk_req[..8], &[0x08, 0x7d, 0x72, 0x02, 0x00, 0x01, 0x07, 0x01]);
+        let atk_chg = build_atk_phantom_req(0x0f);
+        assert_eq!(&atk_chg[..8], &[0x08, 0x85, 0x72, 0x02, 0x00, 0x01, 0x0f, 0x01]);
+        assert_eq!(
+            parse_atk_phantom_data(&[0x08, 0x72, 0x00, 0x00, 0x00, 0x07, 0x01, 88], 0x07),
+            Some(88)
+        );
+        assert_eq!(
+            match_entry(&iface(0x373b, 0x124f, 0xff05, 0x0001, 3, (64, 64, 0))).map(|e| e.name),
+            Some("ATK 8K L0")
+        );
+        assert_eq!(
+            match_entry(&iface(0x373b, 0x12f5, 0xff05, 0x0001, 1, (64, 64, 32))).map(|e| e.name),
+            Some("ATK 8K M1")
+        );
+        assert_eq!(
+            match_entry(&iface(0x373b, 0x12f5, 0xff05, 0x0001, 3, (64, 64, 0))).map(|e| e.name),
+            Some("ATK PHANTOM")
+        );
+        assert!(match_entry(&iface(0x373b, 0x12f5, 0xff05, 0x0001, 3, (64, 64, 16))).is_none());
+        assert_eq!(
+            match_entry(&iface(0x395a, 0x000e, 0xff00, 0x0002, 2, (64, 64, 0))).map(|e| e.name),
+            Some("Scyrox V8s")
+        );
+
+        let rose_req = build_rose_first_angel_req(0x01);
+        assert_eq!(&rose_req[..7], &[0xff, 0x01, 0x02, 0xfa, 0x0c, 0x08, 0xaa]);
+        let mut rose_resp = [0u8; 64];
+        rose_resp[..9].copy_from_slice(&[0xdd, 0x01, 0x04, 0x0c, 85, 70, 90, 0, 0xaa]);
+        rose_resp[7] = rose_resp[0..=6].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        assert_eq!(parse_rose_first_angel(&rose_resp, 0x01), Some(exact_battery(70, Some(false), None)));
+        let mut rose_if = iface(0x38ff, 0x0001, 0xff66, 0x0001, 3, (64, 64, 0));
+        rose_if.product = "ROSE FIRST ANGEL".into();
+        assert_eq!(match_entry(&rose_if).map(|e| e.name), Some("ROSE FIRST ANGEL"));
+
+        let mut ilovbee = [0u8; 65];
+        ilovbee[..11].copy_from_slice(&[0, 0, 64, 0, 0, 1, 0, 1, 0, 0, 1]);
+        assert_eq!(parse_ilovbee_rongyuan_f7(&ilovbee), Some(exact_battery(64, Some(false), None)));
+        ilovbee[4] = 1;
+        assert_eq!(parse_ilovbee_rongyuan_f7(&ilovbee), Some(Parsed::Offline));
+        assert_eq!(
+            match_entry(&iface(0x3151, 0x504e, 0xffff, 0x0002, 2, (0, 0, 65))).map(|e| e.name),
+            Some("ilovbee B75pro / VK87")
+        );
+
+        let mut k03s = [0u8; 64];
+        k03s[..8].copy_from_slice(&[0x55, 0x10, 0x01, 0x00, 0x01, 0x00, 0x00, 76]);
+        assert_eq!(parse_xiberia_k03s(&k03s, false), Some(exact_battery(76, None, None)));
+        k03s[4] = 0;
+        assert_eq!(parse_xiberia_k03s(&k03s, false), Some(Parsed::Offline));
+        assert_eq!(
+            parse_xiberia_k03s(&[0x55, 0x10, 0x09, 0x00, 62], true),
+            Some(exact_battery(62, None, None))
+        );
+        assert_eq!(
+            match_entry(&iface(0x10d6, 0x4801, 0xff90, 0x0001, 0, (64, 64, 0))).map(|e| e.name),
+            Some("XIBERIA K03S")
+        );
+
+        let jbl_v3 = [0x86, 0x00, 0xdd, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0x00, 0x0d, 0x00, 0x01, 0x00, 0x80 | 68];
+        assert_eq!(parse_jbl_hidv3(&jbl_v3), Some(exact_battery(68, Some(true), None)));
+        assert_eq!(
+            match_entry(&iface(0x0ecb, 0x2127, 0xff12, 0x0001, 3, (64, 0, 64))).map(|e| e.name),
+            Some("JBL Quantum 950 Wireless")
+        );
+        assert_eq!(
+            match_entry(&iface(0x0ecb, 0x206b, 0x0001, 0x0000, 3, (0, 0, 2))).map(|e| e.name),
+            Some("JBL Quantum 350 Wireless")
+        );
+
+        let gw_rx = build_gwolves_old_req(false);
+        assert_eq!(&gw_rx[..5], &[0x00, 0x00, 0x02, 0x8f, 0x01]);
+        let gw_usb = build_gwolves_old_req(true);
+        assert_eq!(&gw_usb[..5], &[0x00, 0x00, 0x02, 0x8f, 0x00]);
+        assert_eq!(
+            parse_gwolves_old(&[0x00, 0xa1, 0x02, 0x8f, 0x00, 0x01, 83]),
+            Some(exact_battery(83, Some(true), None))
+        );
+        assert_eq!(
+            match_entry(&iface(0x33e4, 0x2717, 0xff00, 0x0001, 1, (0, 0, 65))).map(|e| e.name),
+            Some("G-Wolves HTX Mini")
+        );
+        assert_eq!(
+            match_entry(&iface(0x33e4, 0x3617, 0xff00, 0x0001, 1, (0, 0, 65))).map(|e| e.name),
+            Some("G-Wolves Fenrir Pro")
+        );
+
+        assert_eq!(parse_am_infinity_8k(&[0x05, 0x00, 0x00, 77]), Some(exact_battery(77, Some(false), None)));
+        assert_eq!(
+            match_entry(&iface(0x3151, 0x5007, 0xffff, 0x0002, 2, (0, 0, 65))).map(|e| e.name),
+            Some("AM Infinity 8K Mouse")
+        );
+        assert_eq!(
+            parse_pressplay_icarus_v2(&[0x06, 0x05, 0x26, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 91]),
+            Some(exact_battery(91, None, None))
+        );
+        assert_eq!(
+            match_entry(&iface(0x7768, 0x6434, 0xffb2, 0x0001, 1, (64, 64, 0))).map(|e| e.name),
+            Some("Press Play ICARUS V2 Nearlink")
+        );
+        assert_eq!(
+            match_entry(&iface(0x1915, 0xac1c, 0xffa0, 0x0001, 1, (0, 0, 32))).map(|e| e.name),
+            Some("Sprime PM1")
+        );
+        assert_eq!(
+            match_entry(&iface(0x1e71, 0x2129, 0xffca, 0x0001, 1, (64, 64, 0))).map(|e| e.name),
+            Some("NZXT Lift Elite (USB)")
+        );
+        assert_eq!(
+            match_entry(&iface(0x3057, 0x1001, 0xff05, 0x0001, 1, (0, 0, 64))).map(|e| e.name),
+            Some("VAXEE 4K Receiver")
+        );
+        assert_eq!(
+            parse_logitech_g930(&[0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 91]),
+            Some(estimated_battery(100, None))
+        );
+        assert_eq!(
+            match_entry(&iface(0x046d, 0x0a1f, 0xff00, 0x0001, 3, (0, 0, 64))).map(|e| e.name),
+            Some("Logitech G930")
+        );
     }
 }

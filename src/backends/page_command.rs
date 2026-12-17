@@ -15,7 +15,7 @@ fn control(i: &HidInterface) -> bool {
         && !(i.vendor_id == 0x373e && i.product_id & 0xf000 == 0xb000)
 }
 fn target_address(i: &HidInterface) -> u8 {
-    if i.vendor_id == 0x373e && matches!(i.product_id, 0x006a | 0x0032 | 0x0054) {
+    if i.vendor_id == 0x373e && matches!(i.product_id, 0x006a | 0x0032 | 0x0054 | 0x0085) {
         0
     } else {
         2
@@ -599,6 +599,8 @@ mod tests {
         assert_eq!(s.channel.requests.len(), 1);
         s.interface.vendor_id = 0x373e;
         s.interface.product_id = 0x0032;
+        assert_eq!(target_address(&s.interface), 0);
+        s.interface.product_id = 0x0085;
         assert_eq!(target_address(&s.interface), 0);
         assert!(standard_layout(&s.interface, None).is_none());
     }

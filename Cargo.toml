@@ -1,6 +1,6 @@
 [package]
 name = "x-battery"
-version = "1.5.29"
+version = "1.5.30"
 edition = "2021"
 default-run = "x-battery"
 license = "GPL-3.0-only"

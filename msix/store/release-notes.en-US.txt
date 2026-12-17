@@ -1,6 +1,5 @@
-1.5.29
+1.5.30
 
-- Fixed Microsoft Store (MSIX) updates failing to auto-relaunch the app after installation, even when the Store forces target app shutdown during upgrade.
-- Fixed wildcard PID shadowing and duplicate cards in the read-only protocol table, resolving DARKRIM SHADOW (3654:6901) and unblocking DaiLing G4, Machenike L7 Mix, and other exact-PID devices.
-- Fixed 256-byte output report support for AUSDOM 8K dongles including G03 Ultra 8K Dongle (363C:FF9F).
-- Added battery support for Scyrox V12M (395A:0006), EVO75 2.4G (36B0:3002), and Inphic 2.4G Mouse (32C2:0064).
+- Added battery support for Lenovo Legion M7 / M5 / M5 Pro (6 PIDs including 17EF:6166), MCHOSE K7 V2 Ultra+ (3837:1018), and FEKER JEET65 / VTER 2.4G / URX Core75 / PMO Aurora80 wireless keyboards.
+- Expanded device coverage with 95+ exact PIDs: G-Wolves (60 models including 40 legacy-protocol mice), JBL Quantum 350/360/610 and 14 HIDv3 headsets (520/650/850/950 series), ATK 8K L0/M1/PHANTOM, Sprime PM1, Scyrox V8s, Oyrein PONG ZERO Wired, AM Infinity 8K, Press Play ICARUS V2 Nearlink, NZXT Lift Elite Wired, VAXEE 4K receivers, ROSESELSA ROSE FIRST ANGEL, XIBERIA K03S, Logitech G930, and ilovbee B75pro / VK87.
+- Fixed stray 0% battery readings on Corsair Bragi wireless headsets and enabled live charging status reporting for HS80 Max and Void v2 Wireless.

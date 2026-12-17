@@ -36,7 +36,8 @@ fn proven(api: &HidApi, i: &HidInterface) -> bool {
 
 fn windows_array_variant(i: &HidInterface) -> bool {
     control(i) && matches!((i.product_id, i.product.trim()),
-            (0x1014 | 0x1018, "MCHOSE A7 V3 Ultra+") | (0x1018, "MCHOSE A7 V3 Pro"))
+            (0x1014 | 0x1018, "MCHOSE A7 V3 Ultra+")
+            | (0x1018, "MCHOSE A7 V3 Pro" | "MCHOSE K7 V2 Ultra+"))
         && i.path.to_ascii_lowercase().split('#').nth(1)
             .is_some_and(|hardware| hardware.split('&').any(|field| field == "mi_02"))
 }
@@ -361,17 +362,19 @@ mod tests {
     #[test]
     fn windows_array_exception_is_limited_to_documented_pro_and_ultra_receiver() {
         let mut i = interface(0x1018, "one");
-        for name in ["MCHOSE A7 V3 Ultra+", "MCHOSE A7 V3 Pro"] {
+        for name in ["MCHOSE A7 V3 Ultra+", "MCHOSE A7 V3 Pro", "MCHOSE K7 V2 Ultra+"] {
             i.product = name.into(); assert!(windows_array_variant(&i));
         }
-        i.product = "MCHOSE K7 V2 Ultra+".into(); assert!(!windows_array_variant(&i));
+        i.product = "MCHOSE Unknown".into(); assert!(!windows_array_variant(&i));
         i.product = "MCHOSE A7 V3 Ultra+".into();
         i.product_id = 0x1014; assert!(windows_array_variant(&i));
         for pid in [0x101c, 0x102c, 0x102d, 0x4028] {
             i.product_id = pid; assert!(!windows_array_variant(&i));
         }
         i.product_id = 0x1014;
-        i.product = "MCHOSE A7 V3 Pro".into(); assert!(!windows_array_variant(&i));
+        for name in ["MCHOSE A7 V3 Pro", "MCHOSE K7 V2 Ultra+"] {
+            i.product = name.into(); assert!(!windows_array_variant(&i));
+        }
         i.product = "MCHOSE A7 V3 Ultra+".into();
         i.product_id = 0x1018;
         i.path = i.path.replace("mi_02", "mi_01"); assert!(!windows_array_variant(&i));
