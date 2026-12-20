@@ -5,7 +5,10 @@
 //! 并按 X-Battery 规范以 Rust 独立实现严格帧头/校验和与只读门禁。
 use super::*;
 use crate::hid::HidDevice;
-use std::time::{Duration, Instant};
+use std::{
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 
 pub struct ReadonlyTable;
 
@@ -5592,6 +5595,23 @@ fn parse_hecate_max(raw: &[u8], report_id: u8) -> Option<Parsed> {
     Some(exact_battery(pct, chg, None))
 }
 
+fn hecate_first_time(woken: &mut Option<String>, path: &str) -> bool {
+    let first = woken.as_deref() != Some(path);
+    *woken = Some(path.to_string());
+    first
+}
+
+fn hecate_take_first_wake(path: &str) -> bool {
+    static WOKEN: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    hecate_first_time(
+        &mut WOKEN
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        path,
+    )
+}
+
 fn parse_hecate_gx03_tws(raw: &[u8]) -> Option<Parsed> {
     if raw.len() < 8
         || raw[0] != 0xd0
@@ -8230,6 +8250,130 @@ fn query_entry(i: &HidInterface, entry: &ProtoEntry) -> Result<Parsed, String> {
     }
 }
 
+fn hecate_collection(reference: &HidInterface, candidate: &HidInterface) -> bool {
+    candidate.vendor_id == reference.vendor_id
+        && candidate.product_id == reference.product_id
+        && candidate.usage_page == reference.usage_page
+        && candidate.usage == reference.usage
+        && candidate.input_len == reference.input_len
+        && candidate.output_len == reference.output_len
+        && candidate.product.eq_ignore_ascii_case(&reference.product)
+}
+
+fn hecate_trace(interface: &HidInterface, started: Instant, result: &Result<Parsed, String>) {
+    trace::record(
+        interface,
+        BackendId::ReadonlyTable,
+        "query-battery",
+        0,
+        0,
+        0,
+        0,
+        started,
+        match result {
+            Ok(Parsed::Battery(_)) => trace::Outcome::Ok,
+            Ok(Parsed::Offline) => trace::Outcome::NoReply,
+            Err(_) => trace::Outcome::InvalidData,
+        },
+    );
+}
+
+fn hecate_wake(candidates: &[HidInterface], report_id: u8) -> Option<(usize, Parsed)> {
+    const STEPS: [(&[u8], &[u8], u32); 3] = [
+        (&[0xed, 0x01], &[0xd0, 0x35, 0xbb, 0x01], 400),
+        (&[0xed, 0x35, 0xbb, 0x01], &[0xd0, 0x35, 0xbb, 0x01, 0x02], 400),
+        (&[], &[0xd0, 0x35, 0xbb, 0x02, 0x06], 600),
+    ];
+    for &(broadcast, request, wait) in &STEPS {
+        if !broadcast.is_empty() {
+            for candidate in candidates {
+                let lock = channel::lock(&channel::collection_group(candidate));
+                let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Ok(mut device) = HidDevice::open(candidate) {
+                    let _ = device.write_output(broadcast, 300);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        for (index, candidate) in candidates.iter().enumerate() {
+            let lock = channel::lock(&channel::collection_group(candidate));
+            let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let Ok(mut device) = HidDevice::open(candidate) else { continue; };
+            if let Some(reply) = device.transact(request, wait, |raw| {
+                parse_hecate_max(raw, report_id)
+                    .is_some_and(|parsed| matches!(parsed, Parsed::Battery(_)))
+            }) {
+                if let Some(parsed) = parse_hecate_max(&reply, report_id) {
+                    return Some((index, parsed));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn read_hecate(api: &HidApi, target: &Target, entry: &ProtoEntry, interface: &HidInterface)
+    -> Result<Snapshot, String>
+{
+    let ProtoKind::HecateMax { report_id } = entry.proto else { return Err(UNAVAILABLE.into()); };
+    let mut candidates: Vec<HidInterface> = enumeration::scan(api)
+        .map(|scan| scan.interfaces.into_iter()
+            .filter(|candidate| hecate_collection(interface, candidate))
+            .collect())
+        .unwrap_or_default();
+    if candidates.is_empty() { candidates.push(interface.clone()); }
+
+    let started = Instant::now();
+    let mut last_error = None;
+    for candidate in &candidates {
+        let lock = channel::lock(&channel::collection_group(candidate));
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let result = query_entry(candidate, entry);
+        hecate_trace(candidate, started, &result);
+        match result {
+            Ok(Parsed::Offline) => {
+                let mut out_target = target.clone();
+                out_target.verified_identity = true;
+                return Ok(Snapshot {
+                    target: out_target, battery: None, battery_at: None,
+                    battery_unavailable: false, connected: false,
+                    dpi: Dpi::default(), polling_rate: Default::default(),
+                    sensor_mode: Default::default(),
+                });
+            }
+            Ok(parsed) => {
+                let Parsed::Battery(battery) = parsed else { unreachable!(); };
+                let mut out_target = target.clone();
+                out_target.verified_identity = true;
+                return Ok(Snapshot {
+                    target: out_target, battery: Some(battery), battery_at: Some(Instant::now()),
+                    battery_unavailable: false, connected: true,
+                    dpi: Dpi::default(), polling_rate: Default::default(),
+                    sensor_mode: Default::default(),
+                });
+            }
+            Err(error) => last_error = Some(error),
+        }
+    }
+
+    if report_id == 0xd0 && hecate_take_first_wake(&interface.path) {
+        if let Some((index, parsed)) = hecate_wake(&candidates, report_id) {
+            let started = Instant::now();
+            hecate_trace(&candidates[index], started, &Ok(parsed.clone()));
+            let Parsed::Battery(battery) = parsed else { unreachable!(); };
+            let mut out_target = target.clone();
+            out_target.verified_identity = true;
+            return Ok(Snapshot {
+                target: out_target, battery: Some(battery), battery_at: Some(Instant::now()),
+                battery_unavailable: false, connected: true,
+                dpi: Dpi::default(), polling_rate: Default::default(),
+                sensor_mode: Default::default(),
+            });
+        }
+    }
+    Err(last_error.unwrap_or_else(|| UNAVAILABLE.into()))
+}
+
 impl DeviceBackend for ReadonlyTable {
     fn discover(&self, _: &HidApi, interfaces: &[HidInterface]) -> Result<Vec<Target>, String> {
         let mut seen_groups = std::collections::BTreeSet::new();
@@ -8245,12 +8389,15 @@ impl DeviceBackend for ReadonlyTable {
         Ok(out)
     }
 
-    fn read(&self, _: &HidApi, t: &Target, _: bool) -> Result<Snapshot, String> {
+    fn read(&self, api: &HidApi, t: &Target, _: bool) -> Result<Snapshot, String> {
         let i = t.hid()?;
         if t.backend != BackendId::ReadonlyTable || t.address != 0 {
             return Err(UNAVAILABLE.into());
         }
         let entry = match_entry(i).ok_or(UNAVAILABLE)?;
+        if matches!(entry.proto, ProtoKind::HecateMax { .. }) {
+            return read_hecate(api, t, entry, i);
+        }
         let lock = channel::lock(&channel::collection_group(i));
         let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
         let started = Instant::now();
@@ -9195,13 +9342,25 @@ mod tests {
 
         // 4. HECATE G5 Max / GX03 Ultra TWS / 花再 Halo Space EC（避开 edifier.rs 专属 E049）
         assert_eq!(
-            parse_hecate_max(&[0xd0, 0x35, 0xbb, 0x04, 0x00, 0x01, 82, 0x01], 0xd0),
+            parse_hecate_max(&[0xd0, 0x35, 0xbb, 0x0a, 0x00, 0x01, 82, 0x01], 0xd0),
             Some(exact_battery(82, Some(true), None))
         );
         assert_eq!(
-            parse_hecate_max(&[0xd0, 0x35, 0xbb, 0x04, 0x00, 0x00, 82, 0x00], 0xd0),
+            parse_hecate_max(&[0xd0, 0x35, 0xbb, 0x0a, 0x00, 0x00, 82, 0x00], 0xd0),
             Some(Parsed::Offline)
         );
+        assert_eq!(parse_hecate_max(&[0xd0, 0x35, 0xbb, 0x01, 0x00, 0x01, 82, 0x00], 0xd0), None);
+        let mut woken = None;
+        assert!(hecate_first_time(&mut woken, "receiver-a"));
+        assert!(!hecate_first_time(&mut woken, "receiver-a"));
+        assert!(hecate_first_time(&mut woken, "receiver-b"));
+        let receiver = iface(0x35bb, 0xa00b, 0xff02, 2, 0, (64, 64, 0));
+        let mut sibling = receiver.clone();
+        sibling.path = sibling.path.replace("col01", "col02");
+        let mut other = receiver.clone();
+        other.product = "another".into();
+        assert!(hecate_collection(&receiver, &sibling));
+        assert!(!hecate_collection(&receiver, &other));
         assert_eq!(
             parse_hecate_gx03_tws(&[0xd0, 0x35, 0xbb, 0x04, 0x00, 0x03, 90, 0x80 | 64]),
             Some(exact_battery(64, Some(true), None))

@@ -1,5 +1,6 @@
-1.5.30
+1.5.31
 
-- 新增联想拯救者 Legion M7 / M5 / M5 Pro（17EF:6166 等 6 款 PID）、迈从 MCHOSE K7 V2 Ultra+（3837:1018）与 FEKER JEET65 / VTER 2.4G / URX Core75 / PMO Aurora80 无线键鼠电量支持。
-- 大幅扩展外设适配库（新增 95+ 精确设备 PID）：覆盖 G-Wolves 全系 60 个型号（含 40 款旧协议机型）、JBL Quantum 350/360/610 与 HIDv3 家族 14 个型号（520/650/850/950 系列）、ATK 8K L0/M1/PHANTOM、Sprime PM1、Scyrox V8s、由刃 PONG ZERO 有线版、AM Infinity 8K、Press Play ICARUS V2、NZXT Lift Elite 有线版、VAXEE 4K 接收器、弱水时砂 ROSE FIRST ANGEL、西伯利亚 K03S、Logitech G930 与 ilovbee B75pro/VK87。
-- 修复海盗船 Corsair Bragi 无线耳机偶发 0% 误报问题，并为 HS80 Max 与 Void v2 Wireless 开启实时充电状态显示。
+- 新增漫步者 HECATE G5 Max 无线版静默唤醒保护，修复接收器已连接但电量长期显示未知的问题。
+- 新增飞智八爪鱼 6 Pro、墨将 BIGBIG WON 手柄、ATACK SHARK 2.4G 鼠标、ROG Strix Scope II 96 与贱驴 A3 3.0 电量支持。
+- 补强 ilovbee B98 的 258A:01BB 无线键盘电量回退，并修正 EWEADN X23 Pro / Max 被误识别为 HJS S1-V2 的问题。
+- 修复多设备托盘图标的点击与右键回调识别。

@@ -17,14 +17,22 @@ fn report(backend: BackendId) -> u8 {
     match backend { BackendId::AtkHfd => 0, BackendId::HjsS1V2 => 0xf0, _ => 3 }
 }
 
+fn hjs_management(i: &HidInterface) -> bool {
+    let product = i.product.to_ascii_lowercase();
+    i.vendor_id == 0xa8a5 && i.product_id == 0x2255
+        && (i.usage_page, i.usage) == (0xff01, 0x10)
+        // A8A5:2255 is also used by EWEADN X23 Pro/Max. Its product string
+        // identifies the EWEADN receiver, whose HJS query is not valid.
+        && !product.contains("eweadn") && !product.contains("x23")
+}
+
 fn management(i: &HidInterface, backend: BackendId) -> bool {
     match backend {
         BackendId::AtkHfd => i.vendor_id == 0x373b && i.product_id == 0x111f
             && (i.usage_page, i.usage) == (0xff60, 0x61),
         BackendId::RogSpeedNova => i.vendor_id == 0x0b05 && i.product_id == 0x1ad0
             && (i.usage_page, i.usage) == (0xff01, 1),
-        BackendId::HjsS1V2 => i.vendor_id == 0xa8a5 && i.product_id == 0x2255
-            && (i.usage_page, i.usage) == (0xff01, 0x10),
+        BackendId::HjsS1V2 => hjs_management(i),
         _ => false,
     }
 }
@@ -344,6 +352,21 @@ mod tests {
             let mut frame = vec![0; 64]; frame[0] = 0xf0; frame[1] = 0x30; frame[8] = 83; frame[9] = flag;
             let b = battery(&frame, BackendId::HjsS1V2, 0xf0).unwrap();
             assert_eq!((b.percent, b.charging), (Some(83), None));
+        }
+    }
+    #[test]
+    fn hjs_does_not_claim_eweadn_receivers_sharing_a8a5_2255() {
+        for product in ["USB Receiver", "Receiver"] {
+            let mut interface = interface(BackendId::HjsS1V2, "hjs");
+            interface.product = product.into();
+            assert!(management(&interface, BackendId::HjsS1V2));
+            assert_eq!(candidates(&[interface], BackendId::HjsS1V2).len(), 1);
+        }
+        for product in ["EWEADN X23Pro", "eweadn x23max", "X23 Receiver"] {
+            let mut interface = interface(BackendId::HjsS1V2, "eweadn");
+            interface.product = product.into();
+            assert!(!management(&interface, BackendId::HjsS1V2));
+            assert!(candidates(&[interface], BackendId::HjsS1V2).is_empty());
         }
     }
     #[test]

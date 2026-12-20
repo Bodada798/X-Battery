@@ -10,6 +10,12 @@ use std::{
 
 pub struct ViaKeyboard;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Protocol {
+    Via,
+    Sonix,
+}
+
 const USAGE_PAGE: u16 = 0xff60;
 const USAGE: u16 = 0x0061;
 const REPORT_BYTES: u16 = 33;
@@ -100,16 +106,33 @@ fn target(i: &HidInterface) -> Target {
     t
 }
 
-fn request() -> [u8; REPORT_BYTES as usize] {
+fn protocol(i: &HidInterface) -> Protocol {
+    if (i.vendor_id, i.product_id) == (0x362d, 0xd101) {
+        Protocol::Sonix
+    } else {
+        Protocol::Via
+    }
+}
+
+fn request(protocol: Protocol) -> [u8; REPORT_BYTES as usize] {
     let mut buf = [0u8; REPORT_BYTES as usize];
-    buf[0] = 0x00;
-    buf[1] = CMD_CUSTOM_GET;
-    buf[2] = CHANNEL_WIRELESS;
-    buf[3] = VALUE_BATTERY;
+    match protocol {
+        Protocol::Via => {
+            buf[0] = 0x00;
+            buf[1] = CMD_CUSTOM_GET;
+            buf[2] = CHANNEL_WIRELESS;
+            buf[3] = VALUE_BATTERY;
+        }
+        Protocol::Sonix => {
+            buf[1] = 0x20;
+            buf[2] = 0x01;
+            buf[32] = 0x21;
+        }
+    }
     buf
 }
 
-fn parse_percent(report: &[u8]) -> Option<u8> {
+fn parse_percent(protocol: Protocol, report: &[u8]) -> Option<u8> {
     let payload = if report.len() == REPORT_BYTES as usize && report[0] == 0x00 {
         &report[1..]
     } else if report.len() == PAYLOAD_BYTES {
@@ -117,6 +140,11 @@ fn parse_percent(report: &[u8]) -> Option<u8> {
     } else {
         return None;
     };
+    if protocol == Protocol::Sonix {
+        return (payload[..3] == [0x20, 0x01, 0x00]
+            && (1..=100).contains(&payload[3]))
+            .then_some(payload[3]);
+    }
     // 严格拒绝 0%（不支持电池查询的 VIA 有线键盘常原样回显 [08, 00, 07, 00]）与越界值。
     if payload[0] != CMD_CUSTOM_GET
         || payload[1] != CHANNEL_WIRELESS
@@ -176,8 +204,9 @@ fn read_with(
     if t.backend != BackendId::ViaKeyboard || t.address != 0 || !raw_hid_endpoint(i) {
         return Err(UNAVAILABLE.into());
     }
-    let response = exchange(&request()).ok_or(UNAVAILABLE)?;
-    let pct = parse_percent(&response).ok_or(UNAVAILABLE)?;
+    let protocol = protocol(i);
+    let response = exchange(&request(protocol)).ok_or(UNAVAILABLE)?;
+    let pct = parse_percent(protocol, &response).ok_or(UNAVAILABLE)?;
     let mut out = target(i);
     out.verified_identity = true;
     Ok(Snapshot {
@@ -222,16 +251,23 @@ impl DeviceBackend for ViaKeyboard {
         let lock = channel::lock(&channel::collection_group(i));
         let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
         let mut device = HidDevice::open(i)?;
+        let protocol = protocol(i);
+        let command = request(protocol)[1];
         let result = read_with(t, |req| {
             let started = Instant::now();
             let mut remaining = 16usize;
             let response = device.transact_with_input_report(req, 0, TIMEOUT_MS, |r| {
                 remaining -= 1;
-                let matched = (r.len() >= 3
-                    && r[0] == CMD_CUSTOM_GET
-                    && r[1] == CHANNEL_WIRELESS
-                    && r[2] == VALUE_BATTERY)
-                    || r.first().copied() == Some(CMD_UNHANDLED);
+                let matched = match protocol {
+                    Protocol::Sonix => r.len() >= 3 && r[..3] == [0x20, 0x01, 0x00],
+                    Protocol::Via => {
+                        (r.len() >= 3
+                            && r[0] == CMD_CUSTOM_GET
+                            && r[1] == CHANNEL_WIRELESS
+                            && r[2] == VALUE_BATTERY)
+                            || r.first().copied() == Some(CMD_UNHANDLED)
+                    }
+                };
                 matched || remaining == 0
             });
             trace::record(
@@ -239,12 +275,12 @@ impl DeviceBackend for ViaKeyboard {
                 BackendId::ViaKeyboard,
                 "query-battery",
                 0,
-                CMD_CUSTOM_GET,
+                command,
                 req.len(),
                 response.as_ref().map_or(0, Vec::len),
                 started,
                 match response.as_deref() {
-                    Some(r) if parse_percent(r).is_some() => trace::Outcome::Ok,
+                    Some(r) if parse_percent(protocol, r).is_some() => trace::Outcome::Ok,
                     Some(_) => trace::Outcome::InvalidData,
                     None => trace::Outcome::NoReply,
                 },
@@ -288,28 +324,61 @@ mod tests {
         ok_32[1] = 0x00;
         ok_32[2] = 0x07;
         ok_32[3] = 82;
-        assert_eq!(parse_percent(&ok_32), Some(82));
+        assert_eq!(parse_percent(Protocol::Via, &ok_32), Some(82));
 
         let mut ok_33 = vec![0u8; REPORT_BYTES as usize];
         ok_33[1] = 0x08;
         ok_33[2] = 0x00;
         ok_33[3] = 0x07;
         ok_33[4] = 100;
-        assert_eq!(parse_percent(&ok_33), Some(100));
+        assert_eq!(parse_percent(Protocol::Via, &ok_33), Some(100));
 
         // 0% 可能是有线 VIA 键盘的原样回显，必须拒绝。
         let mut zero_echo = ok_32.clone();
         zero_echo[3] = 0;
-        assert_eq!(parse_percent(&zero_echo), None);
+        assert_eq!(parse_percent(Protocol::Via, &zero_echo), None);
 
         let mut over_100 = ok_32.clone();
         over_100[3] = 101;
-        assert_eq!(parse_percent(&over_100), None);
+        assert_eq!(parse_percent(Protocol::Via, &over_100), None);
 
         let mut unhandled = vec![0u8; PAYLOAD_BYTES];
         unhandled[0] = 0xff;
-        assert_eq!(parse_percent(&unhandled), None);
-        assert_eq!(parse_percent(&[0x08, 0x00, 0x07, 50]), None);
+        assert_eq!(parse_percent(Protocol::Via, &unhandled), None);
+        assert_eq!(parse_percent(Protocol::Via, &[0x08, 0x00, 0x07, 50]), None);
+    }
+
+    #[test]
+    fn sonix_wireless_link_uses_the_documented_read_only_query() {
+        let iface = via_interface(0x362d, 0xd101, "Wireless Link", "sonix");
+        assert_eq!(protocol(&iface), Protocol::Sonix);
+        let packet = request(Protocol::Sonix);
+        assert_eq!(&packet[..3], &[0, 0x20, 0x01]);
+        assert!(packet[3..32].iter().all(|byte| *byte == 0));
+        assert_eq!(packet[32], 0x21);
+
+        let mut reply = vec![0u8; PAYLOAD_BYTES];
+        reply[..4].copy_from_slice(&[0x20, 0x01, 0x00, 67]);
+        assert_eq!(parse_percent(Protocol::Sonix, &reply), Some(67));
+        assert_eq!(parse_percent(Protocol::Via, &reply), None);
+        reply[3] = 0;
+        assert_eq!(parse_percent(Protocol::Sonix, &reply), None);
+        reply[3] = 101;
+        assert_eq!(parse_percent(Protocol::Sonix, &reply), None);
+        reply[3] = 67;
+        reply[1] = 2;
+        assert_eq!(parse_percent(Protocol::Sonix, &reply), None);
+        assert_eq!(parse_percent(Protocol::Sonix, &reply[..3]), None);
+
+        let target = target(&iface);
+        let snapshot = read_with(&target, |sent| {
+            assert_eq!(sent, &request(Protocol::Sonix));
+            let mut reply = vec![0u8; PAYLOAD_BYTES];
+            reply[..4].copy_from_slice(&[0x20, 0x01, 0x00, 67]);
+            Some(reply)
+        }).unwrap();
+        assert_eq!(snapshot.battery.unwrap().percent, Some(67));
+        assert!(snapshot.target.verified_identity);
     }
 
     #[test]

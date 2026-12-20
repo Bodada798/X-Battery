@@ -86,11 +86,13 @@ pub mod xinput;
 pub mod xiberia;
 pub mod thunderobot;
 pub mod akg;
+pub mod attackshark;
 pub mod langtu;
 pub mod pulsar;
 pub mod inphic;
 pub mod inphic_in9;
 pub mod inphic_receiver;
+pub mod bigbigwon;
 pub mod mojhon;
 pub mod delux;
 pub mod hecate_wireless;
@@ -191,6 +193,8 @@ pub enum BackendId {
     Inphic,
     InphicIn9,
     InphicReceiver,
+    BigBigWon,
+    AttackShark,
     Mojhon,
     Delux,
     HecateWireless,
@@ -214,7 +218,7 @@ pub enum BackendId {
     NdiyN1,
 }
 
-pub const ADDITIONAL_BACKENDS: [BackendId; 98] = [
+pub const ADDITIONAL_BACKENDS: [BackendId; 100] = [
     BackendId::AtkHfd, BackendId::RogSpeedNova, BackendId::HjsS1V2, BackendId::NdiyN1,
     BackendId::AppleTrackpad,
     BackendId::BarracudaX,
@@ -232,7 +236,7 @@ pub const ADDITIONAL_BACKENDS: [BackendId; 98] = [
     BackendId::AtkHoltek, BackendId::FifineHt6, BackendId::MchoseK87s,
     BackendId::Lingbao, BackendId::AulaF108,
     BackendId::RapooMt560, BackendId::MchoseR9, BackendId::AulaV9Pro,
-    BackendId::DareuEm901, BackendId::AulaHfdMechanical, BackendId::Thunderobot, BackendId::Akg, BackendId::LangtuT98, BackendId::Pulsar, BackendId::Inphic, BackendId::InphicIn9, BackendId::Mojhon, BackendId::Delux, BackendId::HecateWireless, BackendId::HecateG5m, BackendId::AulaG9, BackendId::AulaL9, BackendId::MchoseA5, BackendId::RazerKraken, BackendId::ViaKeyboard, BackendId::SteelSeriesMouse, BackendId::CorsairMouse, BackendId::Zowie, BackendId::ValkyrieM3, BackendId::ReadonlyTable, BackendId::StandardHid,
+    BackendId::DareuEm901, BackendId::AulaHfdMechanical, BackendId::Thunderobot, BackendId::Akg, BackendId::LangtuT98, BackendId::Pulsar, BackendId::Inphic, BackendId::InphicIn9, BackendId::BigBigWon, BackendId::AttackShark, BackendId::Mojhon, BackendId::Delux, BackendId::HecateWireless, BackendId::HecateG5m, BackendId::AulaG9, BackendId::AulaL9, BackendId::MchoseA5, BackendId::RazerKraken, BackendId::ViaKeyboard, BackendId::SteelSeriesMouse, BackendId::CorsairMouse, BackendId::Zowie, BackendId::ValkyrieM3, BackendId::ReadonlyTable, BackendId::StandardHid,
 ];
 
 impl BackendId {
@@ -321,6 +325,8 @@ impl BackendId {
             Self::Pulsar => "Pulsar X2 V2",
             Self::Inphic => "Inphic ZHEN",
             Self::InphicIn9 => "Inphic IN9",
+            Self::BigBigWon => "BIGBIG WON controller",
+            Self::AttackShark => "Attack Shark mouse",
             Self::Mojhon => "MOJHON GALE2",
             Self::Delux => "DELUX M900 Pro",
             Self::HecateWireless => "HECATE Wireless Receiver",
@@ -329,7 +335,7 @@ impl BackendId {
             Self::AulaL9 => "AULA L9 Ultra",
             Self::MchoseA5 => "MCHOSE A5 V2 Ultra",
             Self::RazerKraken => "Razer Kraken V4",
-            Self::ViaKeyboard => "VIA / QMK keyboard",
+            Self::ViaKeyboard => "VIA / QMK / SONiX keyboard",
             Self::ReadonlyTable => "Read-only protocol table",
             Self::SteelSeriesMouse => "SteelSeries mouse",
             Self::CorsairMouse => "Corsair Bragi mouse",
@@ -347,7 +353,7 @@ impl BackendId {
         if matches!(self, Self::AulaSc580 | Self::AulaSc580Se | Self::Nuphy | Self::Rainy75V2 | Self::EndgameWe | Self::WeikavMax102) { return true; }
         if matches!(self, Self::MchoseG3 | Self::MchoseReadonly) { return true; }
         if matches!(self, Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver) { return true; }
-        if matches!(self, Self::Thunderobot | Self::Akg | Self::LangtuT98 | Self::Pulsar | Self::Inphic | Self::InphicIn9 | Self::Mojhon | Self::Delux | Self::HecateWireless | Self::HecateG5m | Self::AulaG9 | Self::AulaL9 | Self::MchoseA5 | Self::RazerKraken | Self::ViaKeyboard | Self::SteelSeriesMouse | Self::CorsairMouse | Self::Zowie | Self::ValkyrieM3 | Self::ReadonlyTable) { return true; }
+        if matches!(self, Self::Thunderobot | Self::Akg | Self::LangtuT98 | Self::Pulsar | Self::Inphic | Self::InphicIn9 | Self::BigBigWon | Self::AttackShark | Self::Mojhon | Self::Delux | Self::HecateWireless | Self::HecateG5m | Self::AulaG9 | Self::AulaL9 | Self::MchoseA5 | Self::RazerKraken | Self::ViaKeyboard | Self::SteelSeriesMouse | Self::CorsairMouse | Self::Zowie | Self::ValkyrieM3 | Self::ReadonlyTable) { return true; }
         if matches!(self, Self::MchoseK99 | Self::Moondrop | Self::RapooLegacy
             | Self::RapooOffice | Self::AulaHfd | Self::MchoseMc | Self::AulaF99
             | Self::AtkNano | Self::EweadnX23 | Self::EweadnX87 | Self::Xiberia
@@ -377,6 +383,8 @@ impl BackendId {
             Self::AulaL9 | Self::MchoseA5 | Self::ViaKeyboard | Self::SteelSeriesMouse | Self::CorsairMouse | Self::Zowie | Self::ValkyrieM3 | Self::ReadonlyTable => 120,
             Self::Inphic => inphic::SAMPLE_LIFETIME.as_secs(),
             Self::InphicIn9 => inphic_in9::SAMPLE_LIFETIME.as_secs(),
+            Self::BigBigWon => 120,
+            Self::AttackShark => 120,
             Self::Mojhon => mojhon::SAMPLE_LIFETIME.as_secs(),
             Self::Delux => delux::SAMPLE_LIFETIME.as_secs(),
             Self::AulaG9 => aula_g9::SAMPLE_LIFETIME.as_secs(),
@@ -409,7 +417,7 @@ impl BackendId {
             Self::MchoseG3 | Self::MchoseReadonly => Some(60_000),
             Self::RogKeyboard | Self::RapooVt3Pro | Self::InphicReceiver => Some(10_000),
             Self::Thunderobot => Some(10_000),
-            Self::Pulsar | Self::Inphic | Self::InphicIn9 | Self::Mojhon | Self::Delux | Self::HecateWireless => Some(10_000),
+            Self::Pulsar | Self::Inphic | Self::InphicIn9 | Self::BigBigWon | Self::AttackShark | Self::Mojhon | Self::Delux | Self::HecateWireless => Some(10_000),
             Self::Akg | Self::HecateG5m | Self::AulaL9 | Self::MchoseA5 | Self::RazerKraken => Some(60_000),
             Self::AulaG9 => Some(2_000),
             Self::MchoseK99 | Self::Moondrop | Self::RapooLegacy
@@ -876,6 +884,8 @@ fn provider(backend: BackendId) -> &'static dyn DeviceBackend {
         BackendId::Pulsar => &pulsar::Pulsar,
         BackendId::Inphic => &inphic::Inphic,
         BackendId::InphicIn9 => &inphic_in9::InphicIn9,
+        BackendId::BigBigWon => &bigbigwon::BigBigWon,
+        BackendId::AttackShark => &attackshark::AttackShark,
         BackendId::Mojhon => &mojhon::Mojhon,
         BackendId::Delux => &delux::Delux,
         BackendId::HecateWireless => &hecate_wireless::HecateWireless,

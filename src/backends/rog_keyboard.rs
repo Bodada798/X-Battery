@@ -5,6 +5,8 @@ use std::time::Instant;
 
 pub struct RogKeyboard;
 const AZOTH: u16 = 0x1a85;
+const SCOPE_II_96: u16 = 0x1ab0;
+const KEYBOARD_PIDS: [u16; 2] = [AZOTH, SCOPE_II_96];
 const KEYBOARD_REPORT: u8 = 2;
 const LENGTH: u16 = 64;
 const UNAVAILABLE: &str = "设备暂未响应，请唤醒或检查连接后重试";
@@ -36,8 +38,35 @@ fn pairs(interfaces: &[HidInterface]) -> Vec<(&HidInterface, &HidInterface)> {
     }).collect()
 }
 
-fn paired(frame: &[u8]) -> bool {
-    frame.len() == usize::from(LENGTH) && hid::parse_pairing_table(frame, &[AZOTH]) == Some(KEYBOARD_REPORT)
+fn model_name(pid: u16) -> Option<&'static str> {
+    match pid {
+        AZOTH => Some("ROG Azoth"),
+        SCOPE_II_96 => Some("ROG Strix Scope II 96"),
+        _ => None,
+    }
+}
+
+fn target_name(pid: u16) -> Option<String> {
+    model_name(pid).map(|name| format!("{name} (OMNI)"))
+}
+
+fn paired(frame: &[u8]) -> Option<(u16, u8)> {
+    if frame.len() != usize::from(LENGTH) || !frame.starts_with(&[1, 0xa0, 0]) {
+        return None;
+    }
+    let count = u16::from_le_bytes([frame[3], frame[4]]) as usize;
+    let entries = frame.get(5..5 + count * 4)?;
+    let mut matched = None;
+    for entry in entries.as_chunks::<4>().0 {
+        let pid = u16::from_le_bytes([entry[0], entry[1]]);
+        if KEYBOARD_PIDS.contains(&pid) {
+            if matched.is_some() || entry[2] != KEYBOARD_REPORT {
+                return None;
+            }
+            matched = Some((pid, entry[2]));
+        }
+    }
+    matched
 }
 
 fn request(keyboard: bool) -> [u8; LENGTH as usize] {
@@ -53,9 +82,9 @@ fn battery(frame: &[u8]) -> Option<Battery> {
         estimated_percent: None, voltage_mv: None, approximate: false, level: None })
 }
 
-fn target(i: &HidInterface) -> Target {
+fn target(i: &HidInterface, pid: u16) -> Target {
     let mut target = Target::new(BackendId::RogKeyboard, i, KEYBOARD_REPORT);
-    target.name = "ROG Azoth (OMNI)".into();
+    target.name = target_name(pid).expect("known OMNI keyboard PID");
     target.family = DeviceFamily::Keyboard;
     target
 }
@@ -77,11 +106,14 @@ fn read_with(target: &Target, mut ask: impl FnMut(bool) -> Option<Vec<u8>>) -> R
     if target.backend != BackendId::RogKeyboard || target.address != KEYBOARD_REPORT || !control(target.hid()?, true) {
         return Err(UNAVAILABLE.into());
     }
-    if !ask(false).as_deref().is_some_and(paired) { return Err(UNAVAILABLE.into()); }
+    let before = ask(false).as_deref().and_then(paired).ok_or(UNAVAILABLE)?;
+    if target.name != target_name(before.0).ok_or(UNAVAILABLE)? {
+        return Err(UNAVAILABLE.into());
+    }
     let frame = ask(true).ok_or(UNAVAILABLE)?;
     let battery = battery(&frame).ok_or(UNAVAILABLE)?;
     let measured = Instant::now();
-    if !ask(false).as_deref().is_some_and(paired) { return Err(UNAVAILABLE.into()); }
+    if ask(false).as_deref().and_then(paired) != Some(before) { return Err(UNAVAILABLE.into()); }
     Ok(Snapshot { target: target.clone(), battery: Some(battery), battery_at: Some(measured),
         connected: true, battery_unavailable: false, dpi: Dpi::default(),
         polling_rate: Default::default(), sensor_mode: Default::default() })
@@ -93,9 +125,10 @@ impl DeviceBackend for RogKeyboard {
         for (keyboard, management) in pairs(interfaces) {
             let lock = command_channel_lock(keyboard);
             let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
-            if proven(api, keyboard, true) && proven(api, management, false)
-                && exchange(management, false).as_deref().is_some_and(paired) {
-                targets.push(target(keyboard));
+            if proven(api, keyboard, true) && proven(api, management, false) {
+                if let Some((pid, _)) = exchange(management, false).as_deref().and_then(paired) {
+                    targets.push(target(keyboard, pid));
+                }
             }
         }
         Ok(targets)
@@ -137,15 +170,15 @@ mod tests {
     #[test]
     fn keyboard_and_mouse_pairings_are_independent_and_full_pairing_table_is_required() {
         let table = pairing();
-        assert!(paired(&table));
+        assert_eq!(paired(&table), Some((AZOTH, KEYBOARD_REPORT)));
         assert_eq!(hid::parse_pairing_table(&table, &[hid::PID_MOUSE_WIRELESS]), Some(3));
-        for len in 0..table.len() { assert!(!paired(&table[..len])); }
+        for len in 0..table.len() { assert!(paired(&table[..len]).is_none()); }
         for index in [0, 1, 2, 9, 10, 11] {
-            let mut wrong = table.clone(); wrong[index] ^= 0x10; assert!(!paired(&wrong));
+            let mut wrong = table.clone(); wrong[index] ^= 0x10; assert!(paired(&wrong).is_none());
         }
         let mut mouse_only = table.clone(); mouse_only[3] = 1;
-        assert!(!paired(&mouse_only));
-        let target = target(&interface("receiver", true));
+        assert!(paired(&mouse_only).is_none());
+        let target = target(&interface("receiver", true), AZOTH);
         let mut queries = Vec::new();
         let sample = read_with(&target, |keyboard| { queries.push(keyboard); Some(if keyboard { reading() } else { pairing() }) }).unwrap();
         assert_eq!(queries, [false, true, false]);
@@ -170,7 +203,7 @@ mod tests {
         assert!(pairs(&[a.clone(), ac.clone(), ac.clone()]).is_empty());
         let interfaces = [a.clone(), ac, b.clone(), bc];
         assert_eq!(pairs(&interfaces).len(), 2);
-        assert_ne!(target(&a).key, target(&b).key);
+        assert_ne!(target(&a, AZOTH).key, target(&b, AZOTH).key);
         for change in [|i: &mut HidInterface| i.usage_page = 0xff01,
             |i: &mut HidInterface| i.path = i.path.replace("col02", "col03"),
             |i: &mut HidInterface| i.product_id = 0x1a85,
@@ -178,6 +211,31 @@ mod tests {
             let mut wrong = a.clone(); change(&mut wrong);
             assert!(!control(&wrong, true));
         }
+    }
+
+    #[test]
+    fn scope_ii_96_uses_the_same_pairing_and_battery_channel() {
+        let mut table = pairing();
+        table[9..11].copy_from_slice(&SCOPE_II_96.to_le_bytes());
+        assert_eq!(paired(&table), Some((SCOPE_II_96, KEYBOARD_REPORT)));
+        let target = target(&interface("scope", true), SCOPE_II_96);
+        assert_eq!(target.name, "ROG Strix Scope II 96 (OMNI)");
+        let sample = read_with(&target, |keyboard| {
+            Some(if keyboard { reading() } else { table.clone() })
+        }).unwrap();
+        assert_eq!(sample.target.name, target.name);
+        assert_eq!(sample.battery.unwrap().percent, Some(73));
+
+        let mut both = pairing();
+        both[13..17].copy_from_slice(&[0xb0, 0x1a, 2, 0]);
+        both[3..5].copy_from_slice(&3u16.to_le_bytes());
+        assert!(paired(&both).is_none());
+
+        let mut wrong = target.clone();
+        wrong.name = "ROG Azoth (OMNI)".into();
+        assert!(read_with(&wrong, |keyboard| {
+            Some(if keyboard { reading() } else { table.clone() })
+        }).is_err());
     }
 
     #[test]

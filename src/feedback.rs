@@ -334,6 +334,8 @@ pub fn collect_probe() -> Result<String, String> {
             super::backends::BackendId::Pulsar => &super::backends::pulsar::Pulsar,
             super::backends::BackendId::Inphic => &super::backends::inphic::Inphic,
             super::backends::BackendId::InphicIn9 => &super::backends::inphic_in9::InphicIn9,
+            super::backends::BackendId::BigBigWon => &super::backends::bigbigwon::BigBigWon,
+            super::backends::BackendId::AttackShark => &super::backends::attackshark::AttackShark,
             super::backends::BackendId::Mojhon => &super::backends::mojhon::Mojhon,
             super::backends::BackendId::Delux => &super::backends::delux::Delux,
             super::backends::BackendId::HecateWireless => &super::backends::hecate_wireless::HecateWireless,

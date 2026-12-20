@@ -1,5 +1,6 @@
-1.5.30
+1.5.31
 
-- Added battery support for Lenovo Legion M7 / M5 / M5 Pro (6 PIDs including 17EF:6166), MCHOSE K7 V2 Ultra+ (3837:1018), and FEKER JEET65 / VTER 2.4G / URX Core75 / PMO Aurora80 wireless keyboards.
-- Expanded device coverage with 95+ exact PIDs: G-Wolves (60 models including 40 legacy-protocol mice), JBL Quantum 350/360/610 and 14 HIDv3 headsets (520/650/850/950 series), ATK 8K L0/M1/PHANTOM, Sprime PM1, Scyrox V8s, Oyrein PONG ZERO Wired, AM Infinity 8K, Press Play ICARUS V2 Nearlink, NZXT Lift Elite Wired, VAXEE 4K receivers, ROSESELSA ROSE FIRST ANGEL, XIBERIA K03S, Logitech G930, and ilovbee B75pro / VK87.
-- Fixed stray 0% battery readings on Corsair Bragi wireless headsets and enabled live charging status reporting for HS80 Max and Void v2 Wireless.
+- Added a one-shot wake-up guard for the HECATE G5 Max wireless receiver to recover battery readings after an initially silent state.
+- Added battery support for Flydigi APEX 6 Pro, BIGBIG WON controllers, ATACK SHARK 2.4G mice, ROG Strix Scope II 96, and JAMES DONKEY A3 3.0.
+- Improved 258A:01BB battery fallback for ilovbee B98 keyboards and corrected EWEADN X23 Pro / Max devices being misidentified as HJS S1-V2.
+- Fixed click and context-menu callback identification for multi-device tray icons.

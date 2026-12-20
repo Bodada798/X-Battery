@@ -529,7 +529,8 @@ impl TrayCtl {
     }
 
     pub(super) fn callback_id(&self, wp: usize, lp: isize) -> Option<win32::TrayId> {
-        let v4 = (lp as u32) >> 16;
+        let _ = lp;
+        let v4 = (wp as u32) >> 16;
         let uid = if v4 != 0 { v4 } else { wp as u32 };
         self.entries
             .borrow()
@@ -680,6 +681,9 @@ mod tests {
         for entry in tray.entries.borrow().iter() {
             let resolved = tray.callback_id(entry.id.uid as usize, 0).unwrap();
             assert_eq!(resolved.uid, entry.id.uid);
+            let v4_wp = (entry.id.uid << 16 | 0x0202) as usize;
+            let v4_lp = ((500u32 << 16) | 1200) as isize;
+            assert_eq!(tray.callback_id(v4_wp, v4_lp).unwrap().uid, entry.id.uid);
         }
 
         sync(&cfg, &devices);

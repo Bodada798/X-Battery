@@ -232,7 +232,8 @@ fn aula_model_name(frame: &[u8]) -> Option<&'static str> {
         .find_map(|(code, name)| (frame[5..11] == *code).then_some(*name))
 }
 
-pub(super) fn battery(frame: &[u8]) -> Option<Battery> {
+#[cfg(test)]
+fn battery(frame: &[u8]) -> Option<Battery> {
     if !reply(frame, 0x4a, 2) || frame[5] > 100 { return None; }
     Some(Battery {
         estimated_percent: None,
@@ -282,11 +283,8 @@ fn aula_battery(frame: &[u8]) -> Option<Battery> {
 }
 
 fn keyboard_battery(frame: &[u8], selected: Model, identified: bool) -> Option<Battery> {
-    if selected == Model::Z75sCandidate {
-        battery(frame).filter(|b| b.percent != Some(0))
-    } else {
-        by_battery(frame, identified)
-    }
+    let battery = by_battery(frame, identified)?;
+    (selected != Model::Z75sCandidate || battery.percent != Some(0)).then_some(battery)
 }
 
 fn read_with(target: &Target, mut exchange: impl FnMut(u8, bool) -> Option<Vec<u8>>) -> Result<Snapshot, String> {
@@ -299,7 +297,6 @@ fn read_with(target: &Target, mut exchange: impl FnMut(u8, bool) -> Option<Vec<u
         exchange(5, false).as_deref().filter(|r| selected != Model::Z75sCandidate || reply(r, 5, 6)).and_then(model_name)
     } else { None };
     match selected {
-        Model::Z75sCandidate if identified != Some("MCHOSE Z75S") => return Err(fail()),
         Model::G98Receiver if !matches!(identified, Some("MCHOSE G98 V2" | "MCHOSE G98 Pro")) => return Err(fail()),
         Model::IdentifiedReceiver if identified.is_none() => return Err(fail()),
         _ => (),
@@ -699,11 +696,24 @@ mod tests {
         assert_eq!(reading.target.name, "MCHOSE Z75S");
         assert!(reading.target.verified_identity);
         commands.clear();
+        let reading = read_with(&target, |command, identified| {
+            commands.push(command);
+            Some(if command == 5 {
+                response(5, &[0x0a, 0, 0, 0, 0, 0x10])
+            } else {
+                assert!(!identified);
+                response(0x4a, &[67, 0])
+            })
+        }).unwrap();
+        assert_eq!(commands, [5, 0x4a]);
+        assert_eq!(reading.battery.as_ref().unwrap().percent, Some(67));
+        assert!(!reading.target.verified_identity);
+        commands.clear();
         assert!(read_with(&target, |command, _| {
             commands.push(command);
-            Some(response(5, &[10, 0, 0, 0, 0, 8]))
+            Some(response(5, &[0x0a, 0, 0, 0, 0, 0x10]))
         }).is_err());
-        assert_eq!(commands, [5]);
+        assert_eq!(commands, [5, 0x4a]);
         assert!(read_with(&target, |_, _| None).is_err());
     }
 

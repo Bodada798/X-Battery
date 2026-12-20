@@ -1,4 +1,4 @@
-//! Read-only Flydigi APEX5 and Vader 5 Pro GET_INFO battery queries.
+//! Read-only Flydigi APEX5, APEX 6 and Vader 5 Pro GET_INFO battery queries.
 //!
 //! Only the exact controller collection and Report IDs are queried. The backend
 //! has no IMU, rumble, trigger, lighting, mode or configuration operations.
@@ -55,7 +55,7 @@ pub(crate) fn redundant_slot<'a>(
 
 fn management(interface: &HidInterface) -> bool {
     interface.vendor_id == 0x37d7
-        && matches!(interface.product_id, 0x2501 | 0x2401)
+        && matches!(interface.product_id, 0x2501 | 0x2502 | 0x2401)
         && interface.usage_page == 0xffa0
         && interface.usage == 1
 }
@@ -66,6 +66,10 @@ fn control(interface: &HidInterface) -> bool {
     }
     match interface.product_id {
         0x2501 => interface.input_len == 32 && interface.output_len == 32,
+        0x2502 => {
+            interface.product.trim().eq_ignore_ascii_case("Flydigi APEX 6")
+                && (interface.input_len, interface.output_len, interface.feature_len) == (33, 33, 0)
+        }
         0x2401 => {
             interface.product == VADER_5_PRO
                 && (
@@ -110,7 +114,7 @@ fn candidates(interfaces: &[HidInterface]) -> Vec<&HidInterface> {
 fn proven(api: &HidApi, interface: &HidInterface) -> bool {
     control(interface)
         && descriptor::Descriptor::open(api, interface).is_some_and(|caps| {
-            if interface.product_id == 0x2401 {
+            if matches!(interface.product_id, 0x2401 | 0x2502) {
                 caps.single_input_output_byte_report_ids(interface, 33, 33) == Some((0, 0))
             } else {
                 caps.only_reports(interface, 4, 32, 3, 32)
@@ -120,6 +124,13 @@ fn proven(api: &HidApi, interface: &HidInterface) -> bool {
 
 fn request(interface: &HidInterface) -> Vec<u8> {
     let mut frame = vec![0; usize::from(interface.output_len)];
+    if interface.product_id == 0x2502 {
+        frame[..5].copy_from_slice(&[0, 0x5a, 0xa5, 1, 2]);
+        frame[32] = frame[3..32]
+            .iter()
+            .fold(0u8, |sum, byte| sum.wrapping_add(*byte));
+        return frame;
+    }
     let id = if interface.product_id == 0x2401 { 0 } else { 3 };
     frame[..6].copy_from_slice(&[id, 0x5a, 0xa5, 1, 2, 3]);
     frame
@@ -129,8 +140,32 @@ fn battery(interface: &HidInterface, reply: &[u8]) -> Option<Battery> {
     match interface.product_id {
         0x2401 => vader_battery(reply),
         0x2501 => apex_battery(reply),
+        0x2502 => apex6_battery(reply),
         _ => None,
     }
+}
+
+fn apex6_battery(reply: &[u8]) -> Option<Battery> {
+    if reply.len() != 33
+        || reply[..6] != [0, 0x5a, 0xa5, 1, 1, 0]
+        || !matches!(reply[6], 149..=152)
+        || !matches!(reply[7], 1..=3)
+    {
+        return None;
+    }
+    let raw = reply[12] & 0x0f;
+    let charging = reply[12] >> 4;
+    if raw > 10 || charging > 1 {
+        return None;
+    }
+    Some(Battery {
+        percent: None,
+        estimated_percent: Some(if raw <= 5 { raw * 20 } else { raw * 10 }),
+        charging: Some(charging == 1),
+        voltage_mv: None,
+        approximate: true,
+        level: None,
+    })
 }
 
 fn vader_battery(reply: &[u8]) -> Option<Battery> {
@@ -196,10 +231,10 @@ fn apex_battery(reply: &[u8]) -> Option<Battery> {
 
 fn target(interface: &HidInterface) -> Target {
     let mut target = Target::new(BackendId::Flydigi, interface, 0);
-    target.name = if interface.product_id == 0x2401 {
-        VADER_5_PRO
-    } else {
-        "Flydigi APEX5"
+    target.name = match interface.product_id {
+        0x2401 => VADER_5_PRO,
+        0x2502 => "Flydigi APEX 6",
+        _ => "Flydigi APEX5",
     }
     .into();
     target.family = DeviceFamily::Gamepad;
@@ -275,7 +310,7 @@ impl DeviceBackend for Flydigi {
                 interface,
                 BackendId::Flydigi,
                 "query-battery",
-                if interface.product_id == 0x2401 { 0 } else { 4 },
+                if matches!(interface.product_id, 0x2401 | 0x2502) { 0 } else { 4 },
                 request[0],
                 request.len(),
                 response.as_ref().map_or(0, Vec::len),
@@ -336,6 +371,54 @@ mod tests {
         assert_eq!(battery.percent, None);
         assert_eq!(battery.estimated_percent, None);
         assert_eq!(battery.charging, Some(true));
+    }
+
+    fn apex6() -> HidInterface {
+        HidInterface {
+            path: r"\\?\hid#vid_37d7&pid_2502&mi_02#8&unit-a&0000#{hid}".into(),
+            product: "Flydigi APEX 6".into(),
+            product_id: 0x2502,
+            input_len: 33,
+            output_len: 33,
+            ..interface()
+        }
+    }
+
+    fn apex6_reply(level: u8, charging: u8) -> Vec<u8> {
+        let mut frame = vec![0; 33];
+        frame[..9].copy_from_slice(&[0, 0x5a, 0xa5, 1, 1, 0, 150, 2, 1]);
+        frame[12] = level | (charging << 4);
+        frame
+    }
+
+    #[test]
+    fn apex6_uses_exact_gpa6_query_and_validates_levels() {
+        let interface = apex6();
+        assert!(control(&interface));
+        let packet = request(&interface);
+        assert_eq!(&packet[..5], &[0, 0x5a, 0xa5, 1, 2]);
+        assert!(packet[5..32].iter().all(|byte| *byte == 0));
+        assert_eq!(packet[32], packet[3..32].iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)));
+        for level in 0..=10 {
+            let battery = apex6_battery(&apex6_reply(level, 0)).unwrap();
+            assert_eq!(battery.estimated_percent, Some(if level <= 5 { level * 20 } else { level * 10 }));
+            assert!(battery.approximate);
+        }
+        assert_eq!(apex6_battery(&apex6_reply(4, 1)).unwrap().charging, Some(true));
+        for frame in [
+            apex6_reply(11, 0),
+            apex6_reply(1, 2),
+            { let mut frame = apex6_reply(1, 0); frame[6] = 148; frame },
+            { let mut frame = apex6_reply(1, 0); frame[7] = 4; frame },
+            apex6_reply(1, 0)[..32].to_vec(),
+            reply(3, 0),
+        ] {
+            assert!(apex6_battery(&frame).is_none(), "{frame:?}");
+        }
+        let reading = target(&interface);
+        assert_eq!(reading.name, "Flydigi APEX 6");
+        assert_eq!(reading.family, DeviceFamily::Gamepad);
+        assert!(!reading.verified_identity);
     }
 
     #[test]
