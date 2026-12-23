@@ -71,6 +71,10 @@ fn model(i: &HidInterface) -> Option<Model> {
         // G87/BY receivers expose the report-13 control collection on FF02;
         // their FF04 collection may instead be a feature-only 8-byte mailbox.
         (0x41e4, 0x2001) if generic_receiver(&i.product) => Some(Model::IdentifiedReceiver),
+        // Some MCHOSE BY receivers reuse the shared 05AC:024F ID with a single
+        // FF02:0002 report-13 20/20/0 control collection and generic receiver name.
+        (0x05ac, 0x024f) if i.usage_page == 0xff02 && i.feature_len == 0
+            && generic_receiver(&i.product) => Some(Model::IdentifiedReceiver),
         (0x41e4, 0x2004) if i.usage_page == 0xff02 && i.feature_len == 0
             && generic_receiver(&i.product) => Some(Model::G98Receiver),
         (0x258a, 0x01bb) if i.usage_page == 0xff02 => Some(Model::Z75sCandidate),
@@ -990,5 +994,82 @@ mod tests {
         let mut bad_crc = frame;
         bad_crc[19] ^= 1;
         assert!(status_only_receiver(&target, &bad_crc).is_none());
+    }
+
+    #[test]
+    fn shared_05ac_by_receiver_reads_k99_and_rejects_other_05ac_endpoints_or_unknown_models() {
+        let mut control = interface();
+        control.vendor_id = 0x05ac;
+        control.product_id = 0x024f;
+        control.usage_page = 0xff02;
+        control.path = r"\\?\hid#vid_05ac&pid_024f&mi_01&col01#9&120e57e&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}".into();
+        assert_eq!(model(&control), Some(Model::IdentifiedReceiver));
+
+        // Feature-only FF04 sibling on the same receiver is ignored while duplicate
+        // 20/20 management collections in the same group are rejected.
+        let mut mailbox = control.clone();
+        mailbox.path = r"\\?\hid#vid_05ac&pid_024f&mi_01&col06#9&120e57e&0&0005#{4d1e55b2-f16f-11cf-88cb-001111000030}".into();
+        mailbox.usage_page = 0xff04;
+        mailbox.input_len = 0;
+        mailbox.output_len = 0;
+        mailbox.feature_len = 8;
+        assert!(model(&mailbox).is_none());
+        assert_eq!(candidates(&[control.clone(), mailbox.clone()]).len(), 1);
+        let mut duplicate = mailbox.clone();
+        duplicate.input_len = 20;
+        duplicate.output_len = 20;
+        duplicate.feature_len = 0;
+        assert!(candidates(&[control.clone(), duplicate]).is_empty());
+
+        // Real #144 MCHOSE K99 receiver capture frames.
+        let k99_identity = [
+            0x13, 0x05, 0x01, 0x00, 0x0a, 0x03, 0x00, 0x00, 0x00, 0x00,
+            0x77, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x9e,
+        ];
+        let k99_battery = [
+            0x13, 0x4a, 0x01, 0x00, 0x02, 0x52, 0x01, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xb3,
+        ];
+        let target = Target::new(BackendId::Keyboard20, &control, 0);
+        let mut commands = Vec::new();
+        let reading = read_with(&target, |cmd, identified| {
+            commands.push(cmd);
+            if cmd == 5 {
+                assert!(!identified);
+                Some(k99_identity.to_vec())
+            } else {
+                assert!(identified);
+                Some(k99_battery.to_vec())
+            }
+        }).unwrap();
+        assert_eq!(commands, [5, 0x4a]);
+        assert_eq!(reading.target.name, "MCHOSE K99");
+        assert!(reading.target.verified_identity && reading.connected);
+        let b = reading.battery.unwrap();
+        assert_eq!((b.percent, b.charging), (Some(82), Some(false)));
+
+        // Unknown models must stop before issuing the 0x4A battery query.
+        for identity in [None, Some(query(5).to_vec()), Some(response(5, &[3, 0, 0, 0, 0, 9]))] {
+            commands.clear();
+            assert!(read_with(&target, |cmd, _| { commands.push(cmd); identity.clone() }).is_err());
+            assert_eq!(commands, [5]);
+        }
+
+        // Other 05AC:024F endpoints and product strings must never match.
+        for change in [
+            |i: &mut HidInterface| i.usage_page = 0xff04,
+            |i: &mut HidInterface| i.usage_page = 0xff60,
+            |i: &mut HidInterface| i.usage = 1,
+            |i: &mut HidInterface| i.input_len = 33,
+            |i: &mut HidInterface| i.output_len = 33,
+            |i: &mut HidInterface| i.feature_len = 8,
+            |i: &mut HidInterface| i.product = "F108Pro Dongle".into(),
+            |i: &mut HidInterface| i.product = "F99 MAX Dongle".into(),
+            |i: &mut HidInterface| i.product = "GS3104T-PRO 2.4G".into(),
+        ] {
+            let mut wrong = control.clone();
+            change(&mut wrong);
+            assert!(model(&wrong).is_none());
+        }
     }
 }
